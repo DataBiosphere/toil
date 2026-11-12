@@ -3741,6 +3741,11 @@ class WDLTaskWrapperJob(WDLBaseJob):
         runtime_bindings = evaluate_call_inputs(
             self._task, self._task.runtime, bindings, standard_library
         )
+        # Apply runtime and requirements overrides from the workflow inputs,
+        # in the same order as MiniWDL.
+        for namespace in ("runtime", "requirements"):
+            for override in bindings.enter_namespace(namespace):
+                runtime_bindings = runtime_bindings.bind(override.name, override.value)
 
         # Fill these in with not-None if the workflow asks for each resource.
         runtime_memory: int | None = None

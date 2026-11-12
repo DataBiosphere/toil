@@ -542,6 +542,39 @@ class TestWDL:
             assert result["cromwell_pair.nested_inner_right_out"] == 4
 
     @needs_docker
+    def test_runtime_overrides(self, tmp_path: Path) -> None:
+        """
+        Test that runtime and requirements values set in the input JSON are
+        used to schedule tasks.
+        """
+        with get_data("test/wdl/testfiles/runtime_overrides.wdl") as wdl:
+            inputs = json.dumps(
+                {
+                    "runtime_overrides.with_requirements.requirements.cpu": 2,
+                    "runtime_overrides.with_requirements.requirements.memory": "3 GiB",
+                    "runtime_overrides.with_runtime.runtime.cpu": 3,
+                    "runtime_overrides.with_runtime.runtime.memory": "4 GiB",
+                }
+            )
+            process = subprocess.run(
+                self.base_command
+                + [str(wdl), inputs, "-o", str(tmp_path), "--retryCount=0"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            for task, memory, cores in [
+                ("with_requirements", "3.0 Gi", "2.0"),
+                ("with_runtime", "4.0 Gi", "3.0"),
+            ]:
+                assert re.search(
+                    rf"Issued job 'WDLTaskJob' runtime_overrides\.{task}\.command "
+                    rf".* memory: {re.escape(memory)}, cores: {re.escape(cores)},",
+                    process.stderr,
+                ), f"{task} was not scheduled with memory {memory} and cores {cores}"
+
+    @needs_docker
     def test_gather(self, tmp_path: Path) -> None:
         """
         Test files with the same name from different scatter tasks.
