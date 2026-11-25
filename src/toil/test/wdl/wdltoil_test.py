@@ -17,6 +17,7 @@ import WDL.Error
 import WDL.Expr
 from pytest_httpserver import HTTPServer
 
+from toil.common import Config
 from toil.fileStores import FileID
 from toil.test import (
     get_data,
@@ -29,7 +30,12 @@ from toil.test import (
     slow,
 )
 from toil.version import exactPython
-from toil.wdl.wdltoil import WDLSectionJob, WDLWorkflowGraph, parse_disks
+from toil.wdl.wdltoil import (
+    WDLSectionJob,
+    WDLWorkflowGraph,
+    compute_requirements,
+    parse_disks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1635,3 +1641,142 @@ class TestWDLToilBench(unittest.TestCase):
         assert specified_mount_point == "MOUNT_POINT"
         assert part_size == 2
         assert part_suffix == "MB"
+
+
+class TestWDLToilHints(unittest.TestCase):
+    """
+    Tests for how task hints set the requirements a WDL task is scheduled with.
+
+    See https://github.com/openwdl/wdl/blob/wdl-1.2/SPEC.md#reserved-task-hints
+    """
+
+    def get_requirements(
+        self,
+        runtime: dict[str, WDL.Value.Base] | None = None,
+        hints: dict[str, WDL.Value.Base] | None = None,
+        version: str = "1.2",
+        config: Config | None = None,
+    ) -> Any:
+        """
+        Get the requirements for a task with the given runtime values and hints.
+        """
+        document = WDL.parse_document(
+            f"version {version}\ntask t {{\n  command <<<\n  >>>\n}}\n"
+        )
+        document.typecheck()
+        runtime_bindings: WDL.Env.Bindings[WDL.Value.Base] = WDL.Env.Bindings()
+        for name, value in (runtime or {}).items():
+            runtime_bindings = runtime_bindings.bind(name, value)
+        reqs, _ = compute_requirements(
+            document.tasks[0], config or Config(), runtime_bindings, hints or {}
+        )
+        return reqs
+
+    def test_max_cpu(self) -> None:
+        """
+        Test if the max_cpu hint sets the cores when there is no cpu requirement.
+        """
+        with self.subTest(msg="max_cpu sets the cores"):
+            reqs = self.get_requirements(hints={"max_cpu": WDL.Value.Int(2)})
+            assert reqs.cores == 2.0
+
+        with self.subTest(msg="The cpu requirement takes priority"):
+            reqs = self.get_requirements(
+                runtime={"cpu": WDL.Value.Int(1)}, hints={"max_cpu": WDL.Value.Int(8)}
+            )
+            assert reqs.cores == 1.0
+
+        with self.subTest(msg="max_cpu is capped at maxCores"):
+            config = Config()
+            config.maxCores = 8
+            reqs = self.get_requirements(
+                hints={"max_cpu": WDL.Value.Int(64)}, config=config
+            )
+            assert reqs.cores == 8.0
+
+        for value in [WDL.Value.String("lots"), WDL.Value.Int(0), WDL.Value.Int(-2)]:
+            with self.subTest(msg=f"max_cpu of {value} is ignored"):
+                reqs = self.get_requirements(hints={"max_cpu": value})
+                assert reqs.cores is None
+
+    def test_max_memory(self) -> None:
+        """
+        Test if the max_memory hint sets the memory when there is no memory requirement.
+        """
+        with self.subTest(msg="max_memory as a String sets the memory"):
+            reqs = self.get_requirements(hints={"max_memory": WDL.Value.String("3 GiB")})
+            assert reqs.memory == 3 * 1024**3
+
+        with self.subTest(msg="max_memory as an Int is bytes"):
+            reqs = self.get_requirements(hints={"max_memory": WDL.Value.Int(1000)})
+            assert reqs.memory == 1000
+
+        with self.subTest(msg="The memory requirement takes priority"):
+            reqs = self.get_requirements(
+                runtime={"memory": WDL.Value.String("1 GiB")},
+                hints={"max_memory": WDL.Value.String("3 GiB")},
+            )
+            assert reqs.memory == 1024**3
+
+        with self.subTest(msg="max_memory is capped at maxMemory"):
+            config = Config()
+            config.maxMemory = 1024**3
+            reqs = self.get_requirements(
+                hints={"max_memory": WDL.Value.String("3 GiB")}, config=config
+            )
+            assert reqs.memory == 1024**3
+
+        for value in ["lots", "", "-1 GiB"]:
+            with self.subTest(msg=f"max_memory of {value!r} is ignored"):
+                reqs = self.get_requirements(
+                    hints={"max_memory": WDL.Value.String(value)}
+                )
+                assert reqs.memory is None
+
+    def test_gpu(self) -> None:
+        """
+        Test if the gpu hint sets the GPU count or model when GPUs are required.
+        """
+        gpu_required: dict[str, WDL.Value.Base] = {"gpu": WDL.Value.Boolean(True)}
+
+        with self.subTest(msg="An Int gpu hint sets the count"):
+            reqs = self.get_requirements(
+                runtime=gpu_required, hints={"gpu": WDL.Value.Int(4)}
+            )
+            assert reqs.accelerators == [{"kind": "gpu", "count": 4}]
+
+        with self.subTest(msg="A String gpu hint sets the model"):
+            reqs = self.get_requirements(
+                runtime=gpu_required, hints={"gpu": WDL.Value.String("a100")}
+            )
+            assert reqs.accelerators == [{"kind": "gpu", "count": 1, "model": "a100"}]
+
+        with self.subTest(msg="gpuCount takes priority"):
+            reqs = self.get_requirements(
+                runtime={**gpu_required, "gpuCount": WDL.Value.Int(2)},
+                hints={"gpu": WDL.Value.Int(4)},
+            )
+            assert reqs.accelerators == [{"kind": "gpu", "count": 2}]
+
+        with self.subTest(msg="The gpu hint does nothing without the gpu requirement"):
+            reqs = self.get_requirements(hints={"gpu": WDL.Value.Int(4)})
+            assert reqs.accelerators is None
+
+        with self.subTest(msg="A gpu hint of the wrong type is ignored"):
+            reqs = self.get_requirements(
+                runtime=gpu_required, hints={"gpu": WDL.Value.Boolean(True)}
+            )
+            assert reqs.accelerators == [{"kind": "gpu", "count": 1}]
+
+    def test_short_task(self) -> None:
+        """
+        Test if the short_task hint makes the task preemptible.
+        """
+        with self.subTest(msg="short_task true makes the task preemptible"):
+            reqs = self.get_requirements(hints={"short_task": WDL.Value.Boolean(True)})
+            assert reqs.preemptible is True
+
+        for value in [WDL.Value.Boolean(False), WDL.Value.String("yes")]:
+            with self.subTest(msg=f"short_task of {value} leaves preemptible unset"):
+                reqs = self.get_requirements(hints={"short_task": value})
+                assert reqs.preemptible is None

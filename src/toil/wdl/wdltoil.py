@@ -35,6 +35,7 @@ import textwrap
 import uuid
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from tempfile import mkstemp
 from typing import (
@@ -81,6 +82,7 @@ from toil.common import (
     addOptions,
     derive_run_dir_defaults,
     InconsistentConfigurationError,
+    Config,
 )
 from toil.exceptions import FailedJobsException
 from toil.fileStores import FileID
@@ -842,8 +844,9 @@ def poll_execution_cache(
 
     Returns None and the key if the cache has no result for us.
 
-    Deals in un-namespaced bindings.
+    Deals in un-namespaced bindings. Hint overrides don't affect the key.
     """
+    bindings = WDL.runtime.task._without_hint_overrides(node.available_inputs, bindings)
     # View the inputs as shared FS files.
     transformed_bindings = view_shared_fs_paths(bindings)
     log_bindings(logger.debug, "Digesting input bindings:", [transformed_bindings])
@@ -3614,6 +3617,184 @@ class WDLBaseJob(Job):
         logger.debug("Assigned postprocessing steps from %s to %s", self, other)
 
 
+@dataclass
+class ToilRequirements:
+    # Fill these in with not-None if the workflow asks for each resource.
+    memory: int | None = None
+    cores: float | None = None
+    disk: int | None = None
+    accelerators: list[AcceleratorRequirement] | None = None
+    preemptible: bool | None = None
+
+
+def compute_requirements(
+    task: WDL.Tree.Task,
+    config: Config,
+    runtime_bindings: WDLBindings,
+    hints: dict[str, WDL.Value.Base],
+) -> tuple[ToilRequirements, dict[str | None, int]]:
+
+    reqs = ToilRequirements()
+
+    if runtime_bindings.has_binding("cpu"):
+        cpu_spec: int = runtime_bindings.resolve("cpu").value
+        reqs.cores = float(cpu_spec)
+    elif "max_cpu" in hints:
+        # If hints contains max_cpu binding, we want to use the suggested for 
+        # runtime.cores up to the available max cores
+        max_cpu = hints["max_cpu"]
+        if (
+            isinstance(max_cpu, (WDL.Value.Int, WDL.Value.Float))
+            and max_cpu.value > 0
+        ):
+            reqs.cores = float(
+                min(float(max_cpu.value), config.maxCores)
+            )
+        else:
+            logger.warning(
+                "Ignoring max_cpu hint %s for task %s", max_cpu, task.name
+            )
+
+    # TODO: Single machine batch system knows how many cores are really available but never tells the config
+
+    if runtime_bindings.has_binding("memory"):
+        # Get the memory requirement and convert to bytes
+        memory_spec: int | str = runtime_bindings.resolve("memory").value
+        if isinstance(memory_spec, str):
+            memory_spec = human2bytes(memory_spec)
+        reqs.memory = memory_spec
+    elif "max_memory" in hints:
+        # If hints contains max_memory binding, we want to use the suggested for 
+        # runtime.memory
+        max_memory = hints["max_memory"]
+        max_memory_bytes: int | None = None
+        if isinstance(max_memory, WDL.Value.Int):
+            max_memory_bytes = max_memory.value
+        elif isinstance(max_memory, WDL.Value.String):
+            try:
+                max_memory_bytes = human2bytes(max_memory.value)
+            except (ValueError, RuntimeError):
+                pass
+        if max_memory_bytes is not None and max_memory_bytes > 0:
+            reqs.memory = min(max_memory_bytes, config.maxMemory)
+        else:
+            logger.warning(
+                "Ignoring max_memory hint %s for task %s",
+                max_memory,
+                task.name,
+            )
+
+    mount_spec: dict[str | None, int] = dict()
+    if runtime_bindings.has_binding("disks"):
+        # Miniwdl doesn't have this, but we need to be able to parse things like:
+        # local-disk 5 SSD
+        # which would mean we need 5 GB space. Cromwell docs for this are at https://cromwell.readthedocs.io/en/stable/RuntimeAttributes/#disks
+        # We ignore all disk types, and complain if the mount point is not `local-disk`.
+        disks_spec: list[WDL.Value.String] | str = runtime_bindings.resolve(
+            "disks"
+        ).value
+        if isinstance(disks_spec, list):
+            # SPEC says to use the first one
+            # the parser gives an array of WDL string objects
+            all_specs = [part.value for part in disks_spec]
+        else:
+            all_specs = disks_spec.split(",")
+        # Sum up the space in each disk specification
+        total_bytes: float = 0
+        for spec in all_specs:
+            specified_mount_point, part_size, part_suffix = parse_disks(
+                spec, disks_spec
+            )
+            per_part_size = convert_units(part_size, part_suffix)
+            total_bytes += per_part_size
+            if mount_spec.get(specified_mount_point) is not None:
+                if specified_mount_point is not None:
+                    # raise an error as all mount points must be unique
+                    raise ValueError(
+                        f"Could not parse disks = {disks_spec} because the mount point {specified_mount_point} is specified multiple times"
+                    )
+                else:
+                    raise ValueError(
+                        f"Could not parse disks = {disks_spec} because the mount point is omitted more than once"
+                    )
+
+            # TODO: we always ignore the disk type and assume we have the right one.
+            mount_spec[specified_mount_point] = int(per_part_size)
+        reqs.disk = int(total_bytes)
+
+    # TODO: Move the GPU logic below into a function that takes the
+    # runtime bindings, hints, and WDL version and returns the
+    # accelerators, so it can be tested without a GPU.
+    if not runtime_bindings.has_binding(
+        "gpu"
+    ) and task.effective_wdl_version in ("1.0", "draft-2"):
+        # For old WDL versions, guess whether the task wants GPUs if not specified.
+        use_gpus = (
+            runtime_bindings.has_binding("gpuCount")
+            or runtime_bindings.has_binding("gpuType")
+            or runtime_bindings.has_binding("nvidiaDriverVersion")
+        )
+    else:
+        # The gpu field is the WDL 1.1 standard with a default value of false,
+        # so in 1.1+ documents, this field will be the absolute
+        # truth on whether to use GPUs or not.
+        # Fields such as gpuType and gpuCount will control what GPUs are provided.
+        use_gpus = cast(
+            WDL.Value.Boolean, runtime_bindings.get("gpu", WDL.Value.Boolean(False))
+        ).value
+
+    if use_gpus:
+        # We want to have GPUs
+        # TODO: actually coerce types here instead of casting to detect user mistakes
+        # Get the GPU count if set, or 1 if not,
+        gpu_count: int
+        if runtime_bindings.has_binding("gpuCount"):
+            gpu_count = cast(
+                WDL.Value.Int, runtime_bindings.resolve("gpuCount")
+            ).value
+        elif isinstance(hints.get("gpu"), WDL.Value.Int):
+            # The gpu hint can give the minimum number of GPUs.
+            gpu_count = hints["gpu"].value
+        else:
+            gpu_count = 1
+        # Get the GPU model constraint if set, or None if not
+        gpu_model: str | None
+        if runtime_bindings.has_binding("gpuType"):
+            gpu_model = cast(
+                Union[WDL.Value.String, WDL.Value.Null],
+                runtime_bindings.resolve("gpuType"),
+            ).value
+        elif isinstance(hints.get("gpu"), WDL.Value.String):
+            # The gpu hint can give the GPU model.
+            gpu_model = hints["gpu"].value
+        else:
+            gpu_model = None
+        # We can't enforce a driver version, but if an nvidia driver
+        # version is set, manually set nvidia brand
+        gpu_brand: str | None = (
+            "nvidia"
+            if runtime_bindings.has_binding("nvidiaDriverVersion")
+            else None
+        )
+        # Make a dict from this
+        accelerator_spec: dict[str, str | int] = {"kind": "gpu", "count": gpu_count}
+        if gpu_model is not None:
+            accelerator_spec["model"] = gpu_model
+        if gpu_brand is not None:
+            accelerator_spec["brand"] = gpu_brand
+
+        accelerator_requirement = parse_accelerator(accelerator_spec)
+        reqs.accelerators = [accelerator_requirement]
+
+    if isinstance(hints.get("short_task"), WDL.Value.Boolean) and hints[
+        "short_task"
+    ].value:
+        # Short tasks can run on preemptible nodes.
+        reqs.preemptible = True
+
+    return reqs, mount_spec
+
+
 class WDLTaskWrapperJob(WDLBaseJob):
     """
     Job that determines the resources needed to run a WDL job.
@@ -3747,107 +3928,18 @@ class WDLTaskWrapperJob(WDLBaseJob):
             for override in bindings.enter_namespace(namespace):
                 runtime_bindings = runtime_bindings.bind(override.name, override.value)
 
-        # Fill these in with not-None if the workflow asks for each resource.
-        runtime_memory: int | None = None
-        runtime_cores: float | None = None
-        runtime_disk: int | None = None
-        runtime_accelerators: list[AcceleratorRequirement] | None = None
-
-        if runtime_bindings.has_binding("cpu"):
-            cpu_spec: int = runtime_bindings.resolve("cpu").value
-            runtime_cores = float(cpu_spec)
-
-        if runtime_bindings.has_binding("memory"):
-            # Get the memory requirement and convert to bytes
-            memory_spec: int | str = runtime_bindings.resolve("memory").value
-            if isinstance(memory_spec, str):
-                memory_spec = human2bytes(memory_spec)
-            runtime_memory = memory_spec
-
-        mount_spec: dict[str | None, int] = dict()
-        if runtime_bindings.has_binding("disks"):
-            # Miniwdl doesn't have this, but we need to be able to parse things like:
-            # local-disk 5 SSD
-            # which would mean we need 5 GB space. Cromwell docs for this are at https://cromwell.readthedocs.io/en/stable/RuntimeAttributes/#disks
-            # We ignore all disk types, and complain if the mount point is not `local-disk`.
-            disks_spec: list[WDL.Value.String] | str = runtime_bindings.resolve(
-                "disks"
-            ).value
-            if isinstance(disks_spec, list):
-                # SPEC says to use the first one
-                # the parser gives an array of WDL string objects
-                all_specs = [part.value for part in disks_spec]
-            else:
-                all_specs = disks_spec.split(",")
-            # Sum up the space in each disk specification
-            total_bytes: float = 0
-            for spec in all_specs:
-                specified_mount_point, part_size, part_suffix = parse_disks(
-                    spec, disks_spec
-                )
-                per_part_size = convert_units(part_size, part_suffix)
-                total_bytes += per_part_size
-                if mount_spec.get(specified_mount_point) is not None:
-                    if specified_mount_point is not None:
-                        # raise an error as all mount points must be unique
-                        raise ValueError(
-                            f"Could not parse disks = {disks_spec} because the mount point {specified_mount_point} is specified multiple times"
-                        )
-                    else:
-                        raise ValueError(
-                            f"Could not parse disks = {disks_spec} because the mount point is omitted more than once"
-                        )
-
-                # TODO: we always ignore the disk type and assume we have the right one.
-                mount_spec[specified_mount_point] = int(per_part_size)
-            runtime_disk = int(total_bytes)
-
-        if not runtime_bindings.has_binding(
-            "gpu"
-        ) and self._task.effective_wdl_version in ("1.0", "draft-2"):
-            # For old WDL versions, guess whether the task wants GPUs if not specified.
-            use_gpus = (
-                runtime_bindings.has_binding("gpuCount")
-                or runtime_bindings.has_binding("gpuType")
-                or runtime_bindings.has_binding("nvidiaDriverVersion")
-            )
-        else:
-            # The gpu field is the WDL 1.1 standard with a default value of false,
-            # so in 1.1+ documents, this field will be the absolute
-            # truth on whether to use GPUs or not.
-            # Fields such as gpuType and gpuCount will control what GPUs are provided.
-            use_gpus = cast(
-                WDL.Value.Boolean, runtime_bindings.get("gpu", WDL.Value.Boolean(False))
-            ).value
-
-        if use_gpus:
-            # We want to have GPUs
-            # TODO: actually coerce types here instead of casting to detect user mistakes
-            # Get the GPU count if set, or 1 if not,
-            gpu_count: int = cast(
-                WDL.Value.Int, runtime_bindings.get("gpuCount", WDL.Value.Int(1))
-            ).value
-            # Get the GPU model constraint if set, or None if not
-            gpu_model: str | None = cast(
-                Union[WDL.Value.String, WDL.Value.Null],
-                runtime_bindings.get("gpuType", WDL.Value.Null()),
-            ).value
-            # We can't enforce a driver version, but if an nvidia driver
-            # version is set, manually set nvidia brand
-            gpu_brand: str | None = (
-                "nvidia"
-                if runtime_bindings.has_binding("nvidiaDriverVersion")
-                else None
-            )
-            # Make a dict from this
-            accelerator_spec: dict[str, str | int] = {"kind": "gpu", "count": gpu_count}
-            if gpu_model is not None:
-                accelerator_spec["model"] = gpu_model
-            if gpu_brand is not None:
-                accelerator_spec["brand"] = gpu_brand
-
-            accelerator_requirement = parse_accelerator(accelerator_spec)
-            runtime_accelerators = [accelerator_requirement]
+        # Evaluate the hints section, with hint overrides from the workflow
+        # inputs applied.
+        hints = WDL.runtime.task._eval_task_hints(
+            self._task, bindings, bindings, standard_library
+        )
+        logger.debug(
+            "Task hints: %s", {name: value.json for name, value in hints.items()}
+        )
+        
+        reqs, mount_spec = compute_requirements(
+            self._task, file_store.jobStore.config, runtime_bindings, hints
+        )
 
         task_wdl_options = self._wdl_options.copy()
         # A task is not guaranteed to have access to the current execution
@@ -3864,10 +3956,11 @@ class WDLTaskWrapperJob(WDLBaseJob):
             ),
             self._enclosing_bindings,
             self._task_id,
-            cores=runtime_cores or self.cores,
-            memory=runtime_memory or self.memory,
-            disk=runtime_disk or self.disk,
-            accelerators=runtime_accelerators or self.accelerators,
+            cores=reqs.cores or self.cores,
+            memory=reqs.memory or self.memory,
+            disk=reqs.disk or self.disk,
+            accelerators=reqs.accelerators or self.accelerators,
+            preemptible=reqs.preemptible or self.preemptible,
             mount_spec=mount_spec,
             wdl_options=task_wdl_options,
             cache_key=cache_key,
@@ -6289,6 +6382,16 @@ def main() -> None:
                     cast(Optional[WDLTypeDeclBindings], target.required_inputs),
                     target.name,
                 )
+                # Reject hint overrides that can't apply before running anything.
+                if isinstance(target, WDL.Tree.Workflow):
+                    WDL.runtime.workflow._validate_workflow_hint_overrides(
+                        target, input_bindings
+                    )
+                else:
+                    WDL.runtime.task._validate_hint_override_names(
+                        target.hints,
+                        [b.name for b in input_bindings.enter_namespace("hints")],
+                    )
 
                 # Determine where to look for files referenced in the inputs, in addition to here.
                 inputs_search_path = []
