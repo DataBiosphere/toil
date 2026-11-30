@@ -16,6 +16,7 @@ import logging
 import os
 import socket
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ContextManager, Literal, cast
 from urllib.parse import ParseResult
 
@@ -123,6 +124,61 @@ def retry_s3(
     """
     return old_retry(delays=delays, timeout=timeout, predicate=predicate)
 
+
+# Error codes that S3-compatible object stores use to say that an operation is
+# not implemented. Not all stores use the same code, and some report only the
+# HTTP status. "NoSuchTagSet" is what some stores answer to PutBucketTagging.
+UNSUPPORTED_OPERATION_CODES = [
+    "NotImplemented",
+    "MethodNotAllowed",
+    "NotSupported",
+    "NoSuchTagSet",
+    "NotImplementedYet",
+]
+
+
+def operation_unsupported(e: Exception) -> bool:
+    """
+    Return True if the given error looks like an S3 endpoint telling us that an
+    operation is not supported.
+
+    Real AWS S3 implements all of the operations Toil uses, so seeing one of
+    these codes means we are talking to an S3-compatible store that implements
+    only a subset of the API.
+    """
+    if not isinstance(e, ClientError):
+        return False
+    return (
+        get_error_code(e) in UNSUPPORTED_OPERATION_CODES or get_error_status(e) == 501
+    )
+
+
+@contextmanager
+def unsupported_ok(what: str) -> Iterator[None]:
+    """
+    Run an S3 operation that some S3-compatible object stores do not implement,
+    and accept a response saying it is not supported.
+
+    Real AWS S3 implements all of the bucket configuration operations Toil
+    uses, so a "not implemented" answer means we are talking to a store that
+    implements only a subset of the API. Such a store usually also lacks the
+    restriction the operation would have lifted, so it already behaves the way
+    Toil wants and we can continue.
+
+    Swallowing the error here also keeps it out of the retries on the calling
+    function, which would otherwise repeat work that cannot be repeated, like
+    creating a bucket that now already exists.
+
+    :param what: description of the operation, for the log message.
+    """
+    try:
+        yield
+    except ClientError as e:
+        if not operation_unsupported(e):
+            raise
+        logger.debug("Endpoint does not support %s; continuing: %s", what, e)
+
+
 @retry(errors=[ClientError])
 def enable_public_objects(bucket_name: str) -> None:
     """
@@ -144,6 +200,9 @@ def enable_public_objects(bucket_name: str) -> None:
     to allow public access if needed. Toil expects to be able to make arbitrary
     objects in arbitrary places public, and naming them all in an IAM policy
     would be a very awkward way to do it. So we restore the old behavior.
+
+    A store that does not implement either of these bucket operations is assumed
+    to already allow public access and object ACLs; see unsupported_ok.
     """
 
     s3_client = session.client("s3")
@@ -154,10 +213,12 @@ def enable_public_objects(bucket_name: str) -> None:
     # <https://aws.amazon.com/blogs/aws/heads-up-amazon-s3-security-changes-are-coming-in-april-of-2023/>.
 
     # Stop blocking public access
-    s3_client.delete_public_access_block(Bucket=bucket_name)
+    with unsupported_ok(f"removing the public access block on bucket {bucket_name}"):
+        s3_client.delete_public_access_block(Bucket=bucket_name)
 
     # Stop using an ownership controls setting that prohibits ACLs.
-    s3_client.delete_bucket_ownership_controls(Bucket=bucket_name)
+    with unsupported_ok(f"removing the ownership controls on bucket {bucket_name}"):
+        s3_client.delete_bucket_ownership_controls(Bucket=bucket_name)
 
 @retry(errors=[ClientError])
 def enable_encryption(bucket_name: str) -> None:
@@ -167,6 +228,9 @@ def enable_encryption(bucket_name: str) -> None:
     Amazon blocks this by default now because they don't think people holding
     their own keys is "flexible". See
     <https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-s3-c-encryption-setting-faq.html>
+
+    A store that does not implement this bucket operation is assumed not to
+    block SSE-C either; see unsupported_ok.
     """
     s3_client = session.client("s3")
 
@@ -177,14 +241,17 @@ def enable_encryption(bucket_name: str) -> None:
     # like we're trying to *block* an encryption type of "NONE", but that's
     # what the example in the docs for that particular task does. The list is
     # constrained to be non-empty.
-    s3_client.put_bucket_encryption(
-        Bucket=bucket_name,
-        ServerSideEncryptionConfiguration={
-            "Rules": [
-                {"BlockedEncryptionTypes": {"EncryptionType": ["NONE"]}},
-            ],
-        },
-    )
+    with unsupported_ok(
+        f"configuring blocked encryption types on bucket {bucket_name}"
+    ):
+        s3_client.put_bucket_encryption(
+            Bucket=bucket_name,
+            ServerSideEncryptionConfiguration={
+                "Rules": [
+                    {"BlockedEncryptionTypes": {"EncryptionType": ["NONE"]}},
+                ],
+            },
+        )
 
 class NoBucketLocationError(Exception):
     """

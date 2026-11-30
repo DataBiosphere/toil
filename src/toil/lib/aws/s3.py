@@ -44,6 +44,7 @@ from toil.lib.aws.utils import (
     enable_encryption,
     enable_public_objects,
     flatten_tags,
+    unsupported_ok,
 )
 from toil.lib.conversions import MB, MIB, TB, modify_url
 from toil.lib.misc import printq
@@ -127,13 +128,24 @@ def create_s3_bucket(
     bucket.wait_until_exists()
 
     tags = build_tag_dict_from_env() if tags is None else tags
-    bucket_tagging = s3_resource.BucketTagging(bucket_name)
-    bucket_tagging.put(Tagging={"TagSet": flatten_tags(tags)})  # type: ignore
+    if tags:
+        # Only touch the bucket's tagging subresource if we actually have tags
+        # to set. Some S3-compatible stores do not implement bucket tagging,
+        # and there is no reason to contact the subresource with an empty tag
+        # set.
+        bucket_tagging = s3_resource.BucketTagging(bucket_name)
+        # Catching an unsupported response here (instead of letting it reach
+        # the @retry on this function) also avoids re-running bucket creation,
+        # which would then fail because the bucket already exists.
+        with unsupported_ok(f"tagging bucket {bucket_name}"):
+            bucket_tagging.put(Tagging={"TagSet": flatten_tags(tags)})  # type: ignore
 
     # Note that if any of these other retry-able calls runs out of retries, we
     # hit the retries on this parent function, but they all fail because the
     # bucket exists already and we can't create it again. TODO: refactor the
-    # retry system so it doesn't do that.
+    # retry system so it doesn't do that. Calls that might be missing on a
+    # non-AWS endpoint tolerate "not supported" internally so they do not
+    # trigger this.
 
     # enabling public objects is the historical default
     # TODO: Figure out which Toil features need this and adopt the new default
