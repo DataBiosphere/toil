@@ -199,6 +199,9 @@ DEFAULT_TMPDIR_PREFIX = os.path.join(DEFAULT_TMPDIR, "tmp")
 INTERPRETER_JOB_MEMORY = "1GiB"
 INTERPRETER_JOB_DISK = "1MiB"
 
+# Carry the input parameter's streaming hint in a CWL File extension field.
+CWL_STREAMABLE = "http://toil.ucsc-cgl.org/cwl#streamable"
+
 
 def cwltoil_was_removed() -> None:
     """Complain about deprecated entrypoint."""
@@ -974,6 +977,14 @@ class ToilTool(Generic[JobTypesT, CallbackTypesT]):
             # it gets cleaned up.
 
             if isinstance(job, cwltool.job.JobBase):
+                # cwltool's FIFO check needs the unqualified key after validation.
+                streamable_files = {
+                    name: {**cast(CWLObjectType, file), "streamable": True}
+                    for name, file in job.joborder.items()
+                    if is_file(file) and file.get(CWL_STREAMABLE)
+                }
+                if streamable_files:
+                    job.joborder = {**job.joborder, **streamable_files}
 
                 def log_stderr_output_callback(
                     output_callbacks: OutputCallbackType | None,
@@ -1623,7 +1634,8 @@ class ToilPathMapper(PathMapper):
                     if self.get_file:
                         deref = self.get_file(
                             location,
-                            obj.get("streamable", False),
+                            # Older job stores use the unqualified key.
+                            obj.get(CWL_STREAMABLE, obj.get("streamable", False)),
                             self.streaming_allowed,
                         )
                     else:
@@ -5426,12 +5438,13 @@ def main(args: list[str] | None = None, stdout: TextIO = sys.stdout) -> int:
 
             for inp in tool.tool["inputs"]:
                 if (
-                    shortname(inp["id"]) in initialized_job_order
-                    and inp["type"] == "File"
+                    inp["type"] == "File"
+                    and inp.get("streamable")
+                    and shortname(inp["id"]) in initialized_job_order
                 ):
                     cast(CWLObjectType, initialized_job_order[shortname(inp["id"])])[
-                        "streamable"
-                    ] = inp.get("streamable", False)
+                        CWL_STREAMABLE
+                    ] = True
                     # TODO also for nested types that contain streamable Files
 
             runtime_context.use_container = not options.no_container
