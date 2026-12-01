@@ -130,6 +130,39 @@ all CWL intermediate files on disk and share them between jobs using file
 paths, instead of storing them in the file store and downloading them when jobs
 need them.
 
+Recovering Files After a Failed CWL Run
+---------------------------------------
+
+Give the run an explicit job store path so you can find it later. By default,
+Toil keeps the job store on failure. Use ``--clean never`` to keep it even if
+the workflow succeeds.
+
+.. code-block:: console
+
+    $ toil-cwl-runner --jobStore "$PWD/cwl-jobstore" --clean never workflow.cwl inputs.yml
+
+For a file-based job store, list the stored files and look for the filename in
+``jobstore_files.txt``, which Toil writes in the current directory. Pass the
+absolute filesystem path to ``toil debug-file`` without a ``file:`` prefix.
+For example, to recover ``report.txt`` from a completed step:
+
+.. code-block:: console
+
+    $ toil debug-file "$PWD/cwl-jobstore" --listFilesInJobStore True
+    $ mkdir recovered
+    $ toil debug-file "$PWD/cwl-jobstore" --fetch report.txt --localFilePath ./recovered
+
+``--fetch`` also accepts quoted glob patterns such as ``'report*.txt'``.
+Files are recovered by basename, so matches with the same basename can
+overwrite one another in the destination directory.
+
+Only files already stored in the job store are available this way. Files
+written by a failed command may still be in the worker's temporary directory.
+To retain failed workers' temporary directories on a debugging run, pass
+``--leave-tmpdir --cleanWorkDir onSuccess`` and look under the directory set by
+``--workDir`` on the worker that ran the step. See :ref:`debugging` for help
+finding failed jobs and their logs.
+
 Toil & CWL Tips
 ---------------
 
