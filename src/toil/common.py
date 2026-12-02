@@ -892,7 +892,8 @@ class _PrefixedOptions:
         if flags and flags[0].startswith("-") and flags != ("--config_version",):
             long_flags = [flag for flag in flags if flag.startswith("--")]
             selected = long_flags or list(flags)
-            kwargs.setdefault("dest", selected[0].lstrip("-").replace("-", "_"))
+            if kwargs.get("action") != "version":
+                kwargs.setdefault("dest", selected[0].lstrip("-").replace("-", "_"))
             flags = tuple(f"--{self.prefix}{flag.lstrip('-')}" for flag in selected)
         return self.parser.add_argument(*flags, **kwargs)
 
@@ -929,24 +930,30 @@ def addOptions(
     :param wdl:  Whether WDL options are expected. If so, WDL options won't be suppressed.
 
     :param config_option: If set, use this string for the Toil --config option instead of "config".
-    :param option_prefix: Prefix for Toil flags and their config keys, such as "toil-".
+    :param option_prefix: Prefix for Toil flags and explicit config keys, such as
+        "toil-". Intended for Python workflows embedding a parser. The Toil
+        default config file is not added to the parser in this mode. Option
+        destinations remain unprefixed for Toil's configuration.
     """
     if cwl and wdl:
         raise RuntimeError(
             "CWL and WDL cannot both be true at the same time when adding options."
         )
+    if option_prefix and (cwl or wdl):
+        raise ValueError("option_prefix is only supported for Python workflow options.")
+    if option_prefix.startswith("-"):
+        raise ValueError("option_prefix must not begin with a dash.")
     if not (isinstance(parser, ArgumentParser) or isinstance(parser, _ArgumentGroup)):
         raise ValueError(
             f"Unanticipated class: {parser.__class__}.  Must be: argparse.ArgumentParser or ArgumentGroup."
         )
 
-    config_path = get_default_config_path()
-
     if isinstance(parser, ArgParser):
         # in case the user passes in their own configargparse instance instead of calling getDefaultArgumentParser()
         # this forces configargparser to process the config file in YAML rather than in it's own format
         parser._config_file_parser = YAMLConfigFileParser()  # type: ignore[misc]
-        parser._default_config_files = [config_path]  # type: ignore[misc]
+        if not option_prefix:
+            parser._default_config_files = [get_default_config_path()]  # type: ignore[misc]
     else:
         # configargparse advertises itself as a drag and drop replacement, and running the normal argparse ArgumentParser
         # through this code still seems to work (with the exception of --config and environmental variables)
@@ -957,25 +964,27 @@ def addOptions(
             DeprecationWarning,
         )
 
-    ensure_config(config_path)
-    # Check on the config file to make sure it is sensible
-    config_status = os.stat(config_path)
-    if config_status.st_size == 0:
-        # If we have an empty config file, someone has to manually delete
-        # it before we will work again.
-        raise RuntimeError(
-            f"Config file {config_path} exists but is empty. Delete it! Stat says: {config_status}"
-        )
-    try:
-        with open(config_path) as f:
-            yaml = YAML(typ="safe")
-            s = yaml.load(f)
-            logger.debug("Initialized default configuration: %s", json.dumps(s))
-    except:
-        # Something went wrong reading the default config, so dump its
-        # contents to the log.
-        logger.info("Configuration file contents: %s", open(config_path).read())
-        raise
+    if not option_prefix:
+        config_path = get_default_config_path()
+        ensure_config(config_path)
+        # Check on the config file to make sure it is sensible
+        config_status = os.stat(config_path)
+        if config_status.st_size == 0:
+            # If we have an empty config file, someone has to manually delete
+            # it before we will work again.
+            raise RuntimeError(
+                f"Config file {config_path} exists but is empty. Delete it! Stat says: {config_status}"
+            )
+        try:
+            with open(config_path) as f:
+                yaml = YAML(typ="safe")
+                s = yaml.load(f)
+                logger.debug("Initialized default configuration: %s", json.dumps(s))
+        except:
+            # Something went wrong reading the default config, so dump its
+            # contents to the log.
+            logger.info("Configuration file contents: %s", open(config_path).read())
+            raise
 
     # Register only Toil's options through the prefix so application flags
     # already registered on the parser keep their original names.

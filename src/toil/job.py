@@ -2642,7 +2642,9 @@ class Job:
         """Used to setup and run Toil workflow."""
 
         @staticmethod
-        def getDefaultArgumentParser(jobstore_as_flag: bool = False) -> ArgParser:
+        def getDefaultArgumentParser(
+            jobstore_as_flag: bool = False, option_prefix: str = ""
+        ) -> ArgParser:
             """
             Get argument parser with added toil workflow options.
 
@@ -2650,10 +2652,13 @@ class Job:
             workflow.
 
             :param jobstore_as_flag: make the job store option a --jobStore flag instead of a required jobStore positional argument.
+            :param option_prefix: Prefix for Toil flags and explicit config keys.
             :returns: The argument parser used by a toil workflow with added Toil options.
             """
             parser = ArgParser(formatter_class=ArgumentDefaultsHelpFormatter)
-            Job.Runner.addToilOptions(parser, jobstore_as_flag=jobstore_as_flag)
+            Job.Runner.addToilOptions(
+                parser, jobstore_as_flag=jobstore_as_flag, option_prefix=option_prefix
+            )
             return parser
 
         @staticmethod
@@ -2705,6 +2710,7 @@ class Job:
             :param jobstore_as_flag: make the job store option a --jobStore flag instead of a required jobStore positional argument.
             :param option_prefix: Prefix Toil flags and config keys, for example
                 "toil-" makes --workDir available as --toil-workDir.
+                Application arguments should use distinct destinations from Toil.
             """
             addOptions(
                 cast(ArgumentParser, parser),

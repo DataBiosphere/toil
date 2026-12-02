@@ -1,8 +1,10 @@
 import os
+from unittest.mock import patch
 
 from configargparse import ArgParser
 
 from toil.common import Toil, addOptions
+from toil.job import Job
 from toil.test import ToilTest
 from toil.worker import main as worker_main, NO_JOB_STORE_EXIT_CODE
 
@@ -11,6 +13,31 @@ class OptionsTest(ToilTest):
     """
     Class to test functionality of all Toil options
     """
+
+    def test_prefix_isolates_explicit_toil_config(self):
+        directory = self._createTempDir()
+        default_config = os.path.join(directory, "default.yaml")
+        explicit_config = os.path.join(directory, "explicit.yaml")
+        with open(default_config, "w") as config_file:
+            config_file.write("config_version: 1.0\nworkDir: ignored\n")
+        with open(explicit_config, "w") as config_file:
+            config_file.write("toil-workDir: from-config\ntoil-maxCores: 2\n")
+
+        with patch("toil.common.get_default_config_path", return_value=default_config):
+            parser = Job.Runner.getDefaultArgumentParser(
+                jobstore_as_flag=True, option_prefix="toil-"
+            )
+            parser.add_argument("--workDir", dest="application_work_dir")
+            options = parser.parse_args(
+                ["--toil-config", explicit_config, "--workDir", "application"]
+            )
+            default_options = parser.parse_args([])
+
+        self.assertEqual(options.workDir, os.path.abspath("from-config"))
+        self.assertEqual(options.maxCores, 2)
+        self.assertEqual(options.application_work_dir, "application")
+        self.assertIsNone(default_options.workDir)
+        self.assertIsNone(default_options.application_work_dir)
 
     def test_default_caching_slurm(self):
         """
