@@ -298,6 +298,7 @@ def wdl_error_reporter(
         WDL.Error.ImportError,
         WDL.Error.ValidationError,
         WDL.Error.MultipleValidationErrors,
+        WDL.Error.InputError,
         DownloadFailed,
         FileNotFoundError,
         InsufficientSystemResources,
