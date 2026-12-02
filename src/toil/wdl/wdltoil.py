@@ -3619,6 +3619,9 @@ class WDLBaseJob(Job):
 
 @dataclass
 class ToilRequirements:
+    """
+    Resources requested by a WDL task.
+    """
     # Fill these in with not-None if the workflow asks for each resource.
     memory: int | None = None
     cores: float | None = None
@@ -3633,7 +3636,11 @@ def compute_requirements(
     runtime_bindings: WDLBindings,
     hints: dict[str, WDL.Value.Base],
 ) -> tuple[ToilRequirements, dict[str | None, int]]:
+    """
+    Get the resources a WDL task needs, and its disk mount points and sizes.
 
+    Runtime and requirements values take precedence over hints.
+    """
     reqs = ToilRequirements()
 
     if runtime_bindings.has_binding("cpu"):
@@ -3722,9 +3729,6 @@ def compute_requirements(
             mount_spec[specified_mount_point] = int(per_part_size)
         reqs.disk = int(total_bytes)
 
-    # TODO: Move the GPU logic below into a function that takes the
-    # runtime bindings, hints, and WDL version and returns the
-    # accelerators, so it can be tested without a GPU.
     if not runtime_bindings.has_binding(
         "gpu"
     ) and task.effective_wdl_version in ("1.0", "draft-2"):
