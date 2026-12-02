@@ -900,6 +900,21 @@ class SingleMachineBatchSystem(BatchSystemSupport):
         scaled_desc.cores = max(
             math.ceil(scaled_desc.cores / self.minCores) * self.minCores, self.minCores
         )
+        if getattr(self.config, "fitJobsToMachine", False):
+            for resource, limit in (
+                ("cores", self.maxCores),
+                ("memory", self.maxMemory),
+                ("disk", self.maxDisk),
+            ):
+                requested = getattr(scaled_desc, resource)
+                if requested > limit:
+                    logger.warning(
+                        "Capping local job %s request from %s to %s",
+                        resource,
+                        requested,
+                        limit,
+                    )
+                    setattr(scaled_desc, resource, limit)
 
         # Don't do our own assertions about job size vs. our configured size.
         # The abstract batch system can handle it.
@@ -1018,10 +1033,16 @@ class SingleMachineBatchSystem(BatchSystemSupport):
             "smaller machines than they were designed for, by setting a value less than 1. "
             "(default: %(default)s)",
         )
+        parser.add_argument(
+            "--fitJobsToMachine",
+            action="store_true",
+            help="Cap oversized core, memory and disk reservations for single_machine jobs to its configured limits.",
+        )
 
     @classmethod
     def setOptions(cls, setOption: OptionSetter):
         setOption("scale")
+        setOption("fitJobsToMachine")
 
 
 class Info:
