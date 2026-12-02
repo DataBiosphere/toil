@@ -2688,6 +2688,7 @@ class Job:
         def addToilOptions(
             parser: OptionParser | ArgumentParser,
             jobstore_as_flag: bool = False,
+            option_prefix: str = "",
         ) -> None:
             """
             Adds the default toil options to an :mod:`optparse` or :mod:`argparse`
@@ -2702,8 +2703,14 @@ class Job:
 
             :param parser: Options object to add toil options to.
             :param jobstore_as_flag: make the job store option a --jobStore flag instead of a required jobStore positional argument.
+            :param option_prefix: Prefix Toil flags and config keys, for example
+                "toil-" makes --workDir available as --toil-workDir.
             """
-            addOptions(cast(ArgumentParser, parser), jobstore_as_flag=jobstore_as_flag)
+            addOptions(
+                cast(ArgumentParser, parser),
+                jobstore_as_flag=jobstore_as_flag,
+                option_prefix=option_prefix,
+            )
 
         @staticmethod
         def startToil(job: Job, options: Namespace) -> Any:

@@ -878,12 +878,42 @@ def parser_with_common_options(
     return parser
 
 
+class _PrefixedOptions:
+    """Register Toil's optional arguments with a prefix and their original destinations."""
+
+    def __init__(self, parser: Any, prefix: str) -> None:
+        self.parser = parser
+        self.prefix = prefix
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.parser, name)
+
+    def add_argument(self, *flags: str, **kwargs: Any) -> Any:
+        if flags and flags[0].startswith("-") and flags != ("--config_version",):
+            long_flags = [flag for flag in flags if flag.startswith("--")]
+            selected = long_flags or list(flags)
+            kwargs.setdefault("dest", selected[0].lstrip("-").replace("-", "_"))
+            flags = tuple(f"--{self.prefix}{flag.lstrip('-')}" for flag in selected)
+        return self.parser.add_argument(*flags, **kwargs)
+
+    def add_argument_group(self, *args: Any, **kwargs: Any) -> "_PrefixedOptions":
+        return _PrefixedOptions(self.parser.add_argument_group(*args, **kwargs), self.prefix)
+
+    def add_mutually_exclusive_group(
+        self, *args: Any, **kwargs: Any
+    ) -> "_PrefixedOptions":
+        return _PrefixedOptions(
+            self.parser.add_mutually_exclusive_group(*args, **kwargs), self.prefix
+        )
+
+
 def addOptions(
     parser: ArgumentParser,
     jobstore_as_flag: bool = False,
     config_option: str | None = None,
     cwl: bool = False,
     wdl: bool = False,
+    option_prefix: str = "",
 ) -> None:
     """
     Add all Toil command line options to a parser.
@@ -899,6 +929,7 @@ def addOptions(
     :param wdl:  Whether WDL options are expected. If so, WDL options won't be suppressed.
 
     :param config_option: If set, use this string for the Toil --config option instead of "config".
+    :param option_prefix: Prefix for Toil flags and their config keys, such as "toil-".
     """
     if cwl and wdl:
         raise RuntimeError(
@@ -946,14 +977,20 @@ def addOptions(
         logger.info("Configuration file contents: %s", open(config_path).read())
         raise
 
-    # Add base toil options
-    add_base_toil_options(parser, jobstore_as_flag, cwl, config_option)
+    # Register only Toil's options through the prefix so application flags
+    # already registered on the parser keep their original names.
+    option_parser = (
+        cast(ArgumentParser, _PrefixedOptions(parser, option_prefix))
+        if option_prefix
+        else parser
+    )
+    add_base_toil_options(option_parser, jobstore_as_flag, cwl, config_option)
     # Add CWL and WDL options
     # This is done so the config file can hold all available options
-    add_cwl_options(parser, suppress=not cwl)
-    add_wdl_options(parser, suppress=not wdl)
+    add_cwl_options(option_parser, suppress=not cwl)
+    add_wdl_options(option_parser, suppress=not wdl)
     # Add shared runner options
-    add_runner_options(parser, cwl=cwl, wdl=wdl)
+    add_runner_options(option_parser, cwl=cwl, wdl=wdl)
 
     def check_arguments(typ: str) -> None:
         """
