@@ -1,4 +1,5 @@
 import os
+from unittest.mock import patch
 
 from configargparse import ArgParser
 
@@ -11,6 +12,23 @@ class OptionsTest(ToilTest):
     """
     Class to test functionality of all Toil options
     """
+
+    def test_fit_jobs_to_machine_defaults(self):
+        config_path = os.path.join(self._createTempDir(), "default.yaml")
+        with open(config_path, "w") as config_file:
+            config_file.write("config_version: 1.0\n")
+        with patch("toil.common.get_default_config_path", return_value=config_path):
+            generic = ArgParser()
+            addOptions(generic, jobstore_as_flag=True)
+            cwl = ArgParser()
+            addOptions(cwl, jobstore_as_flag=True, cwl=True)
+
+        self.assertFalse(generic.parse_args([]).fitJobsToMachine)
+        self.assertTrue(generic.parse_args(["--fitJobsToMachine"]).fitJobsToMachine)
+        self.assertTrue(cwl.parse_args(["workflow.cwl"]).fitJobsToMachine)
+        self.assertFalse(
+            cwl.parse_args(["--fitJobsToMachine=false", "workflow.cwl"]).fitJobsToMachine
+        )
 
     def test_default_caching_slurm(self):
         """

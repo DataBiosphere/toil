@@ -47,6 +47,7 @@ from toil.lib.accelerators import (
     get_individual_local_accelerators,
     get_restrictive_environment_for_local_accelerators,
 )
+from toil.lib.conversions import strtobool
 from toil.lib.threading import cpu_count
 from toil.options.common import SYS_MAX_SIZE, make_open_interval_action
 
@@ -903,8 +904,8 @@ class SingleMachineBatchSystem(BatchSystemSupport):
         if getattr(self.config, "fitJobsToMachine", False):
             for resource, limit in (
                 ("cores", self.maxCores),
-                ("memory", self.maxMemory),
-                ("disk", self.maxDisk),
+                ("memory", int(self.maxMemory)),
+                ("disk", int(self.maxDisk)),
             ):
                 requested = getattr(scaled_desc, resource)
                 if requested > limit:
@@ -1035,8 +1036,13 @@ class SingleMachineBatchSystem(BatchSystemSupport):
         )
         parser.add_argument(
             "--fitJobsToMachine",
-            action="store_true",
-            help="Cap oversized core, memory and disk reservations for single_machine jobs to its configured limits.",
+            type=strtobool,
+            nargs="?",
+            const=True,
+            default=False,
+            metavar="BOOL",
+            help="Cap oversized core, memory and disk reservations for single_machine jobs "
+            "to its configured limits (default: %(default)s).",
         )
 
     @classmethod
