@@ -25,11 +25,17 @@ such as Bash report ``128 + N`` instead. For example, a process killed by
 ``SIGKILL`` is reported as ``-9`` by ``subprocess`` and as ``137`` by Bash. The
 number alone does not identify what sent the signal.
 
+A normal POSIX process exit returns the low eight bits of the supplied code.
+For example, explicitly calling ``sys.exit(-9)`` produces status ``247``
+(``-9`` modulo ``256``).
+
 Some statuses are specific to Toil:
 
+* Toil uses ``33`` when a CWL workflow has an unsupported requirement.
 * A Toil worker exits with ``76`` if it cannot access the job store.
 * A Toil worker can report ``77`` after a scheduler wall-time signal.
 * ``255`` is used in a batch-job update when the exit status is unavailable.
+  The leader logs this status as ``<UNAVAILABLE>``.
 
 Batch systems may report an exit reason separately. For example, the LSF
 backend reads ``EXIT_CODE`` from ``bjobs`` and reports a memory-limit reason
