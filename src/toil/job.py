@@ -2389,7 +2389,9 @@ class Job:
                 "Issuing promise %s for result of %s", jobStoreFileID, self.description
             )
             pickle.dump(promise, fileHandle, pickle.HIGHEST_PROTOCOL)
-        key = tuple(_PromiseSlice(index) if isinstance(index, slice) else index for index in path)
+        key = tuple(
+            _PromiseSlice(index) if isinstance(index, slice) else index for index in path
+        )
         self._rvs[key].append(jobStoreFileID)
         return self._promiseJobStore.config.jobStore, jobStoreFileID
 
@@ -2886,7 +2888,9 @@ class Job:
         Set the values for promises using the return values from this job's run() function.
         """
         for key, promiseFileStoreIDs in self._rvs.items():
-            path = tuple(index.value if isinstance(index, _PromiseSlice) else index for index in key)
+            path = tuple(
+                index.value if isinstance(index, _PromiseSlice) else index for index in key
+            )
             if not path:
                 # Note that its possible for returnValues to be a promise, not an actual return
                 # value. This is the case if the job returns a promise from another job. In
