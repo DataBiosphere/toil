@@ -431,6 +431,8 @@ def add_base_toil_options(
         description="Allows the specification of the batch system.",
     )
     add_all_batchsystem_options(batchsystem_options)
+    if cwl:
+        batchsystem_options.set_defaults(fitJobsToMachine=True)
 
     # File store options
     file_store_options = parser.add_argument_group(

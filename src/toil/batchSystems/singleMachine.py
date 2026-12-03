@@ -47,6 +47,7 @@ from toil.lib.accelerators import (
     get_individual_local_accelerators,
     get_restrictive_environment_for_local_accelerators,
 )
+from toil.lib.conversions import strtobool
 from toil.lib.threading import cpu_count
 from toil.options.common import SYS_MAX_SIZE, make_open_interval_action
 
@@ -900,6 +901,21 @@ class SingleMachineBatchSystem(BatchSystemSupport):
         scaled_desc.cores = max(
             math.ceil(scaled_desc.cores / self.minCores) * self.minCores, self.minCores
         )
+        if getattr(self.config, "fitJobsToMachine", False):
+            for resource, limit in (
+                ("cores", self.maxCores),
+                ("memory", int(self.maxMemory)),
+                ("disk", int(self.maxDisk)),
+            ):
+                requested = getattr(scaled_desc, resource)
+                if requested > limit:
+                    logger.warning(
+                        "Capping local job %s request from %s to %s",
+                        resource,
+                        requested,
+                        limit,
+                    )
+                    setattr(scaled_desc, resource, limit)
 
         # Don't do our own assertions about job size vs. our configured size.
         # The abstract batch system can handle it.
@@ -1018,10 +1034,21 @@ class SingleMachineBatchSystem(BatchSystemSupport):
             "smaller machines than they were designed for, by setting a value less than 1. "
             "(default: %(default)s)",
         )
+        parser.add_argument(
+            "--fitJobsToMachine",
+            type=strtobool,
+            nargs="?",
+            const=True,
+            default=False,
+            metavar="BOOL",
+            help="Cap oversized core, memory and disk reservations for single_machine jobs "
+            "to its configured limits (default: %(default)s).",
+        )
 
     @classmethod
     def setOptions(cls, setOption: OptionSetter):
         setOption("scale")
+        setOption("fitJobsToMachine")
 
 
 class Info:
