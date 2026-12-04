@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import logging
+from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
 
 from toil.lib.aws import build_tag_dict_from_env
+from toil.lib.aws.utils import unsupported_ok
 from toil.test import ToilTest
 
 logger = logging.getLogger(__name__)
@@ -61,3 +64,36 @@ class TagGenerationTest(ToilTest):
         environment["TOIL_AWS_TAGS"] = '{"1": "2", " ":")"}'
         tag_dict = build_tag_dict_from_env(environment)
         assert tag_dict == {"Owner": "😀", "1": "2", " ": ")"}
+
+
+class UnsupportedOKTest(ToilTest):
+    """
+    Test that unsupported_ok accepts a "not implemented" answer from an
+    S3-compatible store and nothing else.
+    """
+
+    def _client_error(self, code: str, status: int) -> ClientError:
+        response: Any = {
+            "Error": {"Code": code, "Message": "nope"},
+            "ResponseMetadata": {"HTTPStatusCode": status},
+        }
+        return ClientError(response, "OperationName")
+
+    def test_unsupported_is_accepted(self) -> None:
+        """
+        A store that answers "not implemented", by code or by status, should
+        let the block finish instead of raising.
+        """
+        for code, status in [("NotImplemented", 501), ("MethodNotAllowed", 405)]:
+            with self.subTest(code=code, status=status):
+                with unsupported_ok("doing a thing"):
+                    raise self._client_error(code, status)
+
+    def test_real_errors_propagate(self) -> None:
+        """Errors that are not "not implemented" must not be swallowed."""
+        with self.assertRaises(ClientError):
+            with unsupported_ok("doing a thing"):
+                raise self._client_error("AccessDenied", 403)
+        with self.assertRaises(ValueError):
+            with unsupported_ok("doing a thing"):
+                raise ValueError("not even a client error")
