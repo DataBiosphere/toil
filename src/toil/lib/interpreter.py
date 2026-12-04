@@ -22,7 +22,7 @@ import os
 import platform
 import shlex
 import textwrap
-from typing import Iterable
+from collections.abc import Iterable
 
 from toil.lib.resources import ResourceMonitor
 
@@ -57,7 +57,7 @@ def command_line_to_shell_script(command_line: list[str]) -> str:
     We don't want to disturb user CWL command line binding lists that
     explicitly ask for things like ["bash", "-c"].
     """
-    return " ".join(shlex.quote(arg) for arg in command_line)
+    return shlex.join(command_line)
 
 
 def shell_script_to_command_line(script: str) -> list[str]:
@@ -180,7 +180,7 @@ def add_injections(
     if platform.system() == "Darwin":
         # With gRPC FUSE file sharing, files immediately downloaded before
         # being mounted may appear as size 0 in the container due to a race
-        # condition. Check for this and produce an approperiate error.
+        # condition. Check for this and produce an appropriate error.
 
         # We can't guarantee that the container has a stat binary, and we can't
         # measure the size of a file with pure shell without reading it all, so

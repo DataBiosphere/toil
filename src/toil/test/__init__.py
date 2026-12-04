@@ -193,8 +193,7 @@ class ToilTest(unittest.TestCase):
     @classmethod
     def _createTempDirEx(cls, *names: str | None) -> str:
         classname = strclass(cls)
-        if classname.startswith("toil.test."):
-            classname = classname[len("toil.test.") :]
+        classname = classname.removeprefix("toil.test.")
         prefix = ["toil", "test", classname]
         prefix.extend([_f for _f in names if _f])
         prefix.append("")
@@ -637,7 +636,7 @@ def needs_htcondor(test_item: MT) -> MT:
     """Use a decorator before test classes or methods to run only if the HTCondor is installed."""
     test_item = _mark_test("htcondor", test_item)
     try:
-        import htcondor  # type: ignore
+        import htcondor
 
         htcondor.Collector(os.getenv("TOIL_HTCONDOR_COLLECTOR")).query(
             constraint="False"

@@ -926,7 +926,16 @@ class FileJobStore(AbstractJobStore, HintedJobStore, URLAccess):
 
         for to_call, should_archive in queries:
             for log_dir in to_call():
-                for log_file in os.listdir(log_dir):
+                try:
+                    log_files = os.listdir(log_dir)
+                except FileNotFoundError:
+                    # The walk always yields the root, even if it has gone
+                    # away. Something outside Toil (like a scratch purge that
+                    # removes empty directories) can delete the usually-empty
+                    # inbox. There are no logs in a directory that isn't
+                    # there, and write_logs() will remake it when needed.
+                    continue
+                for log_file in log_files:
                     if not log_file.startswith(self.LOG_PREFIX):
                         # Skip anything not a log file (like the other spray
                         # directories)
@@ -1362,7 +1371,7 @@ class FileJobStore(AbstractJobStore, HintedJobStore, URLAccess):
             # need to be laid out under a directory for that job; we can't lay
             # them out in a way where people can find them with the hints. In
             # other cases, laying out based on the associated job ID, if any,
-            # is optional, and we cna use the hints instead oif we have them.
+            # is optional, and we can use the hints instead if we have them.
             hints_string = self.hints_to_string(hints)
             if hints_string:
                 # If we can use hints, pick a location based on hints under the directory.
@@ -1380,7 +1389,7 @@ class FileJobStore(AbstractJobStore, HintedJobStore, URLAccess):
         Get a new empty directory path for a file to be stored at.
 
 
-        :param str jobStoreID: If the jobStoreID is not None, the file wil
+        :param str jobStoreID: If the jobStoreID is not None, the file will
                be associated with the job with that ID.
 
         :param bool cleanup: If cleanup is also True, this directory

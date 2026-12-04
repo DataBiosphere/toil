@@ -28,7 +28,8 @@ from pathlib import Path
 from queue import Queue
 from tempfile import mkstemp
 from threading import Thread
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 from urllib.request import Request, urlopen
 
 import pytest
@@ -1242,12 +1243,12 @@ class AbstractJobStoreTest:
             # Write a large file.
             dirPath = self._createTempDir()
             filePath = os.path.join(dirPath, "large")
-            hashIn = hashlib.md5()
+            hash_in = hashlib.md5()
             with open(filePath, "wb") as f:
                 for i in range(0, 10):
                     buf = os.urandom(self._partSize())
                     f.write(buf)
-                    hashIn.update(buf)
+                    hash_in.update(buf)
 
             # Load the file into a jobstore.
             job = self.arbitraryJob()
@@ -1271,7 +1272,7 @@ class AbstractJobStoreTest:
                     if not buf:
                         break
                     hashOut.update(buf)
-            self.assertEqual(hashIn.digest(), hashOut.digest())
+            self.assertEqual(hash_in.digest(), hashOut.digest())
 
         @retry(errors=[ConnectionError])
         def fetch_url(self, url: str) -> None:
@@ -1455,7 +1456,7 @@ class AbstractEncryptedJobStoreTest:
             try:
                 with self.jobstore_initialized.read_shared_file_stream(fileName) as f:
                     # If the read goes through, we should fail the assert because
-                    # we read the cyphertext
+                    # we read the ciphertext
                     assert (
                         f.read() != phrase
                     ), "Managed to read plaintext content with encryption off."
@@ -1515,6 +1516,30 @@ class FileJobStoreTest(AbstractJobStoreTest.Test):
             self.assertTrue(fileID.endswith(os.path.basename(path)))
         finally:
             os.unlink(path)
+
+    def test_read_logs_tolerates_missing_stats_dirs(self):
+        """
+        Check that reading logs doesn't crash if the stats directories have
+        been deleted out from under the job store, and that writing logs
+        brings them back.
+        """
+        jobstore1 = self.jobstore_initialized
+        jobstore2 = self.jobstore_resumed_noconfig
+        assert isinstance(jobstore1, FileJobStore)  # type hint
+
+        stats = set()
+
+        def callback(f):
+            stats.add(f.read())
+
+        shutil.rmtree(jobstore1.stats_inbox)
+        shutil.rmtree(jobstore1.stats_archive)
+        self.assertEqual(0, jobstore1.read_logs(callback))
+        self.assertEqual(0, jobstore1.read_logs(callback, read_all=True))
+
+        jobstore2.write_logs(b"one")
+        self.assertEqual(1, jobstore1.read_logs(callback))
+        self.assertEqual({b"one"}, stats)
 
     def test_jobstore_init_preserves_symlink_path(self):
         """Test that if we provide a fileJobStore with a symlink to a directory, it doesn't de-reference it."""
@@ -1879,7 +1904,7 @@ class TestGenerateLocator:
         assert "wdl" in result
 
 
-# @needs_aws_s3
+@needs_aws_s3
 class InvalidAWSJobStoreTest(ToilTest):
     def testInvalidJobStoreName(self):
         from toil.jobStores.aws.jobStore import AWSJobStore
