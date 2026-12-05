@@ -30,7 +30,7 @@ It supports running workflows locally on your system (e.g. a laptop), on an HPC 
 .. _CWL: https://www.commonwl.org/
 .. _WDL: https://openwdl.org/
 .. _Toil paper: https://doi.org/10.1038/nbt.3772
-.. _BibTeX: CITATION.bib
+.. _BibTeX: https://github.com/DataBiosphere/toil/blob/master/CITATION.bib
 
 Notes:
 
