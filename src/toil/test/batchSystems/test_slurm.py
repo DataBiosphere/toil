@@ -7,6 +7,7 @@ from queue import Queue
 from unittest import mock
 
 import pytest
+from configargparse import ArgumentParser
 
 import toil.batchSystems.slurm
 from toil.batchSystems.abstractBatchSystem import (
@@ -683,6 +684,8 @@ class SlurmTest(ToilTest):
         assert not any(arg.startswith("--mem=") for arg in command)
         command = self.worker.prepareSbatch(1, 0, 0, 0, "job", None, None)
         assert "--mem-per-cpu=0" in command
+        command = self.worker.prepareSbatch(None, memory, 0, 0, "job", None, None)
+        assert "--mem-per-cpu=5" in command
 
         config.slurm_mem_per_cpu = False
         command = self.worker.prepareSbatch(1.5, memory, 0, 0, "job", None, None)
@@ -692,6 +695,13 @@ class SlurmTest(ToilTest):
         config.slurm_mem_per_cpu = True
         command = self.worker.prepareSbatch(1.5, memory, 0, 0, "job", None, None)
         assert not any(arg.startswith("--mem") for arg in command)
+
+    def test_memory_per_cpu_option(self):
+        parser = ArgumentParser()
+        toil.batchSystems.slurm.SlurmBatchSystem.add_options(parser)
+        with mock.patch.dict("os.environ", {"TOIL_SLURM_MEM_PER_CPU": "true"}):
+            assert parser.parse_args([]).slurm_mem_per_cpu
+            assert not parser.parse_args(["--slurmMemPerCpu", "false"]).slurm_mem_per_cpu
 
     def test_prepareSbatch_partition(self):
         self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
