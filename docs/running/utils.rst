@@ -87,7 +87,10 @@ This should output something like the following::
             n |      min    med*     ave     max   total |      min     med     ave     max   total |      min     med     ave     max   total |       min      med      ave      max    total |      min     med     ave     max   total
             1 |     0.33    0.33    0.33    0.33    0.33 |     0.33    0.33    0.33    0.33    0.33 |     0.01    0.01    0.01    0.01    0.01 |  177168Ki 177168Ki 177168Ki 177168Ki 177168Ki |      0Ki     0Ki     0Ki     0Ki     0Ki
 
-This report gives information on the resources used by your workflow. **Note that right now it does NOT track CPU and memory used inside Docker containers**, only Singularity containers.
+This report gives information on the resources used by your workflow.
+For WDL tasks using the Docker backend, Toil monitors resource use inside the
+container. Do not assume the same coverage for Docker containers launched by
+other workflow runners.
 
 There are three parts to this report.
 
