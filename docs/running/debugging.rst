@@ -371,26 +371,24 @@ When we're done inspecting the output, and satisfied that the workflow now works
 Introspecting the Job Store
 ---------------------------
 
-Note: Currently these features are only implemented for use locally (single machine) with the fileJobStore.
+These commands work with file-based job stores accessible from the machine
+running the commands. Use the absolute filesystem path without a ``file:`` prefix.
 
 To view what files currently reside in the jobstore, run the following command::
 
-    $ toil debug-file file:path-to-jobstore-directory \
-          --listFilesInJobStore
+    $ toil debug-file /path/to/jobstore --listFilesInJobStore True
 
-When run from the commandline, this should generate a file containing the contents of the job store (in addition to
-displaying a series of log messages to the terminal).  This file is named "jobstore_files.txt" by default and will be
-generated in the current working directory.
+This writes the filenames to ``jobstore_files.txt`` in the current working directory.
 
-If one wishes to copy any of these files to a local directory, one can run for example::
+To recover matching files, create a destination directory and quote glob patterns::
 
-    $ toil debug-file file:path-to-jobstore \
-          --fetch overview.txt *.bam *.fastq \
-          --localFilePath=/home/user/localpath
+    $ mkdir recovered
+    $ toil debug-file /path/to/jobstore \
+          --fetch overview.txt '*.bam' '*.fastq' \
+          --localFilePath=./recovered
 
-To fetch ``overview.txt``, and all ``.bam`` and ``.fastq`` files.  This can be used to recover previously used input and output
-files for debugging or reuse in other workflows, or use in general debugging to ensure that certain outputs were imported
-into the jobStore.
+This recovers ``overview.txt`` and any ``.bam`` and ``.fastq`` files stored in the job
+store.
 
 Stats and Status
 ----------------
