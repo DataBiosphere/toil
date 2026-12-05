@@ -1095,8 +1095,12 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                         f"Try specifying one of these partitions instead: {', '.join(self.boss.partitions.gpu_partitions)}."
                     )
             if mem is not None and self.boss.config.slurm_allocate_mem:  # type: ignore[attr-defined]
-                # memory passed in is in bytes, but slurm expects megabytes
-                sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
+                # Slurm takes MiB. Round up after dividing by the requested CPU count.
+                if self.boss.config.slurm_mem_per_cpu:  # type: ignore[attr-defined]
+                    cpus = max(1, math.ceil(cpu or 1))
+                    sbatch_line.append(f"--mem-per-cpu={math.ceil(mem / (cpus * 2**20))}")
+                else:
+                    sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
             if cpu is not None:
                 sbatch_line.append(f"--cpus-per-task={math.ceil(cpu)}")
             if time_limit and time_limit > 0:
@@ -1197,7 +1201,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             type=strtobool,
             default=True,
             env_var="TOIL_SLURM_ALLOCATE_MEM",
-            help="If False, do not use --mem. Used as a workaround for Slurm clusters that reject jobs "
+            help="If False, do not request memory. Used as a workaround for Slurm clusters that reject jobs "
             "with memory allocations.",
         )
         # Keep these deprcated options for backward compatibility
@@ -1215,13 +1219,21 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
         )
 
         parser.add_argument(
+            "--slurmMemPerCpu",
+            dest="slurm_mem_per_cpu",
+            type=strtobool,
+            default=False,
+            env_var="TOIL_SLURM_MEM_PER_CPU",
+            help="Request Slurm memory per CPU with --mem-per-cpu instead of per node with --mem.",
+        )
+        parser.add_argument(
             "--slurmDefaultAllMem",
             dest="slurm_default_all_mem",
             type=strtobool,
             default=False,
             env_var="TOIL_SLURM_DEFAULT_ALL_MEM",
             help="If True, assign Toil jobs without their own memory requirements all available "
-            "memory on a Slurm node (via Slurm --mem=0).",
+            "memory on a Slurm node.",
         )
         parser.add_argument(
             "--slurmTime",
@@ -1279,6 +1291,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     @classmethod
     def setOptions(cls, setOption: OptionSetter) -> None:
         setOption("slurm_allocate_mem")
+        setOption("slurm_mem_per_cpu")
         setOption("slurm_default_all_mem")
         setOption("slurm_time")
         setOption("slurm_partition")

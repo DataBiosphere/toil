@@ -670,6 +670,29 @@ class SlurmTest(ToilTest):
         # short one.
         self.assertEqual(ps.default_gpu_partition.partition_name, "gpu")
 
+    def test_prepareSbatch_memory_per_cpu(self):
+        config = self.worker.boss.config
+        config.slurm_partition = "short"
+        config.slurm_allocate_mem = True
+        memory = 4 * 2**20 + 1
+
+        config.slurm_mem_per_cpu = True
+        command = self.worker.prepareSbatch(1.5, memory, 0, 0, "job", None, None)
+        assert "--cpus-per-task=2" in command
+        assert "--mem-per-cpu=3" in command
+        assert not any(arg.startswith("--mem=") for arg in command)
+        command = self.worker.prepareSbatch(1, 0, 0, 0, "job", None, None)
+        assert "--mem-per-cpu=0" in command
+
+        config.slurm_mem_per_cpu = False
+        command = self.worker.prepareSbatch(1.5, memory, 0, 0, "job", None, None)
+        assert "--mem=5" in command
+
+        config.slurm_allocate_mem = False
+        config.slurm_mem_per_cpu = True
+        command = self.worker.prepareSbatch(1.5, memory, 0, 0, "job", None, None)
+        assert not any(arg.startswith("--mem") for arg in command)
+
     def test_prepareSbatch_partition(self):
         self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
         ps = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
