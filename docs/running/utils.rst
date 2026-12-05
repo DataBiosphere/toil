@@ -88,9 +88,9 @@ This should output something like the following::
             1 |     0.33    0.33    0.33    0.33    0.33 |     0.33    0.33    0.33    0.33    0.33 |     0.01    0.01    0.01    0.01    0.01 |  177168Ki 177168Ki 177168Ki 177168Ki 177168Ki |      0Ki     0Ki     0Ki     0Ki     0Ki
 
 This report gives information on the resources used by your workflow.
-For WDL tasks using the Docker backend, Toil monitors resource use inside the
-container. Do not assume the same coverage for Docker containers launched by
-other workflow runners.
+CPU and memory statistics include usage in Singularity containers and in
+Docker containers launched by the WDL Docker backend. Resource use inside
+other Docker containers is outside this monitoring coverage.
 
 There are three parts to this report.
 
