@@ -19,6 +19,7 @@ It supports running workflows locally on your system (e.g. a laptop), on an HPC 
 * Google Groups discussion `forum`_
 * See our occasional `blog`_ for tutorials. 
 * Use `biostars`_ channel for discussion.
+* If you use Toil in your research, cite the `Toil paper`_ (`BibTeX`_).
 
 .. _website: http://toil.ucsc-cgl.org/
 .. _Read the Docs: https://toil.readthedocs.io/en/latest
@@ -28,6 +29,8 @@ It supports running workflows locally on your system (e.g. a laptop), on an HPC 
 .. _biostars: https://www.biostars.org/t/toil/
 .. _CWL: https://www.commonwl.org/
 .. _WDL: https://openwdl.org/
+.. _Toil paper: https://doi.org/10.1038/nbt.3772
+.. _BibTeX: https://github.com/DataBiosphere/toil/blob/master/CITATION.bib
 
 Notes:
 
