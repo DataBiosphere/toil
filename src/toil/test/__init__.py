@@ -390,8 +390,9 @@ def needs_aws_s3(test_item: MT) -> MT:
     return test_item
 
 
+@memoize
 def _aws_s3_avail() -> bool:
-    """Use as a decorator before test classes or methods to run only if AWS S3 is usable."""
+    """Check whether AWS S3 is usable for this test process."""
     try:
         from boto3 import Session
 
@@ -412,8 +413,22 @@ def _aws_s3_avail() -> bool:
     return True
 
 
+class _SkipUnavailableAws:
+    """Defer the AWS credential check until pytest evaluates its skip condition."""
+
+    def __init__(self, needs_keyname: bool = False) -> None:
+        self.needs_keyname = needs_keyname
+
+    def __bool__(self) -> bool:
+        return (
+            _skip_online()
+            or (self.needs_keyname and not os.getenv("TOIL_AWS_KEYNAME"))
+            or not _aws_s3_avail()
+        )
+
+
 pneeds_aws_s3 = pytest.mark.skipif(
-    _skip_online() or not _aws_s3_avail(),
+    _SkipUnavailableAws(),
     reason="Install Toil with the 'aws' extra or configure AWS credentials to include this test.",
 )
 
@@ -429,7 +444,7 @@ def needs_aws_ec2(test_item: MT) -> MT:
 
 
 pneeds_aws_ec2 = pytest.mark.skipif(
-    _skip_online() or not _aws_s3_avail() or not os.getenv("TOIL_AWS_KEYNAME"),
+    _SkipUnavailableAws(needs_keyname=True),
     reason="Set 'TOIL_AWS_KEYNAME' to an AWS-stored SSH key to run this test",
 )
 
