@@ -170,7 +170,8 @@ Job chaining
 The scheduling of successor jobs is partially managed by the worker, reducing the
 number of individual jobs the leader needs to process. Currently this is very
 simple: if the there is a single next successor job to run and its resources fit within the
-resources of the current job and closely match the resources of the current job then
+resources of the current job and closely match the resources of the current job,
+including requesting exactly the same accelerators (such as GPUs), then
 the job is run immediately on the worker without returning to the leader. Further extensions
 of this strategy are possible, but for many workflows which define a series of serial successors
 (e.g. map sequencing reads, post-process mapped reads, etc.) this pattern is very effective

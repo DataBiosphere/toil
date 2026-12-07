@@ -42,6 +42,7 @@ class WorkerTests(ToilTest):
             preemptible: bool = True,
             checkpoint: bool = False,
             local: bool | None = None,
+            accelerators: list[str] | None = None,
         ):
             """
             Create a JobDescription with no command (representing a Job that
@@ -57,6 +58,7 @@ class WorkerTests(ToilTest):
                     "cores": cores,
                     "disk": disk,
                     "preemptible": preemptible,
+                    "accelerators": accelerators or [],
                 },
                 jobName=name,
                 local=local,
@@ -126,6 +128,28 @@ class WorkerTests(ToilTest):
             jobDesc2 = createTestJobDesc(1, 2, 3, preemptible=False)
             getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
             self.assertEqual(nextChainable(jobDesc1, self.jobStore, self.config), None)
+
+            # Any difference in accelerators should be disallowed: the
+            # successor would lack ones it needs or hold ones it does not use.
+            for accelerators1, accelerators2 in (
+                (["cuda:1"], []),
+                ([], ["cuda:1"]),
+                (["cuda:2"], ["cuda:1"]),
+            ):
+                jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=accelerators1)
+                jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=accelerators2)
+                getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
+                self.assertEqual(
+                    nextChainable(jobDesc1, self.jobStore, self.config), None
+                )
+
+            # Identical accelerators should be chainable.
+            jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=["cuda:1"])
+            jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=["cuda:1"])
+            getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
+            chainable = nextChainable(jobDesc1, self.jobStore, self.config)
+            self.assertNotEqual(chainable, None)
+            self.assertEqual(chainable.jobStoreID, jobDesc2.jobStoreID)
 
             # A change in local-ness from True to False should be disallowed.
             jobDesc1 = createTestJobDesc(1, 2, 3, local=True)
