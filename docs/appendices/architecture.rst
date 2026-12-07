@@ -176,6 +176,11 @@ of this strategy are possible, but for many workflows which define a series of s
 (e.g. map sequencing reads, post-process mapped reads, etc.) this pattern is very effective
 at reducing leader workload.
 
+Every job in a chain runs in the first job's batch job. If the batch system gave that
+batch job a time limit (Slurm does, from the first job's walltime, ``--slurmTime``, or a
+``--time`` in ``--slurmArgs``), a job is only chained if its own walltime fits in the time
+left, and a job with no walltime is not chained.
+
 Preemptable node support
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

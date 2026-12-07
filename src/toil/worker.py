@@ -69,6 +69,10 @@ WALLTIME_EXIT_CODE = 77
 # Should be a signal that shouldn't arrive for other reasons.
 WALLTIME_SIGNAL = signal.SIGUSR2
 
+# Environment variable through which a batch system that gives the worker's
+# batch job a time limit tells the worker that limit, in seconds.
+TIME_LIMIT_ENV_VAR = "TOIL_WORKER_TIME_LIMIT"
+
 # When a walltime signal arrives, we set this.
 _walltime_expired = False
 
@@ -85,7 +89,10 @@ def handle_walltime_signal(signal_number: int, frame: Any) -> None:
 
 
 def nextChainable(
-    predecessor: JobDescription, job_store: AbstractJobStore, config: Config
+    predecessor: JobDescription,
+    job_store: AbstractJobStore,
+    config: Config,
+    time_left: float | None = None,
 ) -> JobDescription | None:
     """
     Returns the next chainable job's JobDescription after the given predecessor
@@ -94,6 +101,8 @@ def nextChainable(
     :param predecessor: The job to chain from
     :param job_store: The JobStore to fetch JobDescriptions from.
     :param config: The configuration for the current run.
+    :param time_left: Seconds left in the time limit of the batch job this
+        worker runs in, or None if it has no time limit.
     """
     # If no more jobs to run or services not finished, quit
     if (
@@ -151,6 +160,19 @@ def nextChainable(
         return None
     if successor.disk > predecessor.disk:
         logger.debug("We need more disk for the next job, so finishing")
+        return None
+    if time_left is not None and (
+        successor.walltime == 0 or successor.walltime > time_left
+    ):
+        # A chained job runs under the time limit of the batch job, so it
+        # must fit in what is left of that. A walltime of 0 means no limit,
+        # which never fits.
+        logger.debug(
+            "The next job has a walltime of %s seconds (0 is unlimited) but "
+            "only %.0f seconds are left, so finishing",
+            successor.walltime,
+            time_left,
+        )
         return None
     if successor.preemptible != predecessor.preemptible:
         logger.debug(
@@ -305,6 +327,14 @@ def workerScript(
 
     :return int: 1 if a job failed, or 0 if all jobs succeeded
     """
+
+    # The batch job's time limit is already counting down, so start our clock
+    # as early as we can. It still starts a little late, which makes the time
+    # left for chaining a little generous. Take the limit out of the
+    # environment so that nothing the jobs start inherits it.
+    worker_start_time = time.time()
+    time_limit = float(os.environ.pop(TIME_LIMIT_ENV_VAR, 0))
+    deadline = worker_start_time + time_limit if time_limit > 0 else None
 
     configure_root_logger()
     set_log_level(config.logLevel)
@@ -653,7 +683,8 @@ def workerScript(
             ##########################################
             # Establish if we can run another job within the worker
             ##########################################
-            successor = nextChainable(jobDesc, job_store, config)
+            time_left = None if deadline is None else deadline - time.time()
+            successor = nextChainable(jobDesc, job_store, config, time_left)
             if successor is None or config.disableChaining:
                 # Can't chain any more jobs. We are going to stop.
 

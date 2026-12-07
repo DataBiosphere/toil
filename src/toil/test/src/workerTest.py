@@ -13,11 +13,18 @@
 # limitations under the License.
 
 
+import os
+from unittest import mock
+
 from toil.common import Config
-from toil.job import CheckpointJobDescription, JobDescription
+from toil.job import CheckpointJobDescription, Job, JobDescription, Promise
 from toil.jobStores.fileJobStore import FileJobStore
 from toil.test import ToilTest
-from toil.worker import nextChainable
+from toil.worker import TIME_LIMIT_ENV_VAR, nextChainable
+
+# Requirements any test machine can meet. A job and its follow-on both use
+# these, so only walltime decides whether they chain.
+SMALL_JOB = {"cores": 1, "memory": "100M", "disk": "100M"}
 
 
 class WorkerTests(ToilTest):
@@ -39,6 +46,7 @@ class WorkerTests(ToilTest):
             memory,
             cores,
             disk,
+            walltime: int | None = None,
             preemptible: bool = True,
             checkpoint: bool = False,
             local: bool | None = None,
@@ -56,6 +64,7 @@ class WorkerTests(ToilTest):
                     "memory": memory,
                     "cores": cores,
                     "disk": disk,
+                    "walltime": walltime,
                     "preemptible": preemptible,
                 },
                 jobName=name,
@@ -141,3 +150,54 @@ class WorkerTests(ToilTest):
             chainable = nextChainable(jobDesc1, self.jobStore, self.config)
             self.assertNotEqual(chainable, None)
             self.assertEqual(chainable.jobStoreID, jobDesc2.jobStoreID)
+
+            # Under a time limit, the successor's walltime must fit in the
+            # time left, and a walltime of 0 (no limit) never does.
+            for walltime, time_left, chains in (
+                (100, None, True),
+                (0, None, True),
+                (100, 100, True),
+                (100, 99, False),
+                (0, 100, False),
+            ):
+                jobDesc1 = createTestJobDesc(1, 2, 3)
+                jobDesc2 = createTestJobDesc(1, 2, 3, walltime=walltime)
+                getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
+                chainable = nextChainable(
+                    jobDesc1, self.jobStore, self.config, time_left
+                )
+                if chains:
+                    self.assertNotEqual(chainable, None)
+                    self.assertEqual(chainable.jobStoreID, jobDesc2.jobStoreID)
+                else:
+                    self.assertEqual(chainable, None)
+
+    def testChainingTimeLimit(self):
+        """
+        A follow-on is chained only if its walltime fits in the time left
+        before the time limit the batch system gives the worker.
+        """
+        for time_limit, chains in ((None, True), (1000, True), (10, False)):
+            options = Job.Runner.getDefaultOptions(self._getTestJobStorePath())
+            options.clean = "always"
+            root = Job.wrapJobFn(pid_and_follow_on_pid, **SMALL_JOB)
+            # Single-machine workers inherit the leader's environment, so
+            # this stands in for a batch system that sets a time limit.
+            limit_env = (
+                {} if time_limit is None else {TIME_LIMIT_ENV_VAR: str(time_limit)}
+            )
+            with mock.patch.dict(os.environ, limit_env):
+                first_pid, follow_on_pid = Job.Runner.startToil(root, options)
+            # Chained jobs run in the same worker process.
+            self.assertEqual(first_pid == follow_on_pid, chains)
+
+
+def pid_and_follow_on_pid(job: Job) -> tuple[int, Promise]:
+    """Return this job's process ID and that of a follow-on with a 10 second walltime."""
+    follow_on = job.addFollowOnJobFn(pid, walltime=10, **SMALL_JOB)
+    return os.getpid(), follow_on.rv()
+
+
+def pid(job: Job) -> int:
+    """Return this job's process ID."""
+    return os.getpid()
