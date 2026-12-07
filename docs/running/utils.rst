@@ -87,7 +87,10 @@ This should output something like the following::
             n |      min    med*     ave     max   total |      min     med     ave     max   total |      min     med     ave     max   total |       min      med      ave      max    total |      min     med     ave     max   total
             1 |     0.33    0.33    0.33    0.33    0.33 |     0.33    0.33    0.33    0.33    0.33 |     0.01    0.01    0.01    0.01    0.01 |  177168Ki 177168Ki 177168Ki 177168Ki 177168Ki |      0Ki     0Ki     0Ki     0Ki     0Ki
 
-This report gives information on the resources used by your workflow. **Note that right now it does NOT track CPU and memory used inside Docker containers**, only Singularity containers.
+This report gives information on the resources used by your workflow.
+CPU and memory statistics include usage in Singularity containers and in
+Docker containers launched by the WDL Docker backend. Resource use inside
+other Docker containers is outside this monitoring coverage.
 
 There are three parts to this report.
 
