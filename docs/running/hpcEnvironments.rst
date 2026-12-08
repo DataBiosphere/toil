@@ -39,6 +39,8 @@ If some of your jobs can take a lot longer than others, you can set ``--defaultW
 
 Any additional Slurm ``sbatch`` arguments your cluster needs that aren't directly supported by Toil can be passed via the Toil ``--slurmArgs`` option, or the ``TOIL_SLURM_ARGS`` environment variable. (There is special handling for some Slurm options Toil needs to interact with, like ``--time`` or ``--partition``, if they are passed this way.)
 
+If your cluster requires memory per CPU, set ``--slurmMemPerCpu true`` or ``TOIL_SLURM_MEM_PER_CPU=true``. Toil divides each job's memory requirement by its requested CPU count and rounds up to the next whole MiB.
+
 Slurm Tips
 ~~~~~~~~~~
 
