@@ -134,18 +134,13 @@ def create_s3_bucket(
         # and there is no reason to contact the subresource with an empty tag
         # set.
         bucket_tagging = s3_resource.BucketTagging(bucket_name)
-        # Catching an unsupported response here (instead of letting it reach
-        # the @retry on this function) also avoids re-running bucket creation,
-        # which would then fail because the bucket already exists.
         with unsupported_ok(f"tagging bucket {bucket_name}"):
             bucket_tagging.put(Tagging={"TagSet": flatten_tags(tags)})  # type: ignore
 
     # Note that if any of these other retry-able calls runs out of retries, we
     # hit the retries on this parent function, but they all fail because the
     # bucket exists already and we can't create it again. TODO: refactor the
-    # retry system so it doesn't do that. Calls that might be missing on a
-    # non-AWS endpoint tolerate "not supported" internally so they do not
-    # trigger this.
+    # retry system so it doesn't do that.
 
     # enabling public objects is the historical default
     # TODO: Figure out which Toil features need this and adopt the new default
