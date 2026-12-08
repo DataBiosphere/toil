@@ -22,8 +22,7 @@ import logging
 import math
 import os
 import re
-import sys
-from typing import Any, Literal, TypedDict, Union
+from typing import Any, Literal, NotRequired, TypedDict, Union
 from urllib.parse import quote
 
 import requests
@@ -31,11 +30,6 @@ import requests
 from toil.lib.misc import seconds_to_duration, unix_seconds_to_timestamp
 from toil.lib.trs import TRS_ROOT
 from toil.lib.web import web_session
-
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired
-else:
-    from typing import NotRequired
 
 logger = logging.getLogger(__name__)
 

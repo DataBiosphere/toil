@@ -22,7 +22,6 @@ import logging
 import math
 import os
 import pickle
-import sys
 import time
 import uuid
 from abc import ABCMeta, abstractmethod
@@ -39,6 +38,7 @@ from typing import (
     Literal,
     NamedTuple,
     NoReturn,
+    NotRequired,
     TypedDict,
     TypeVar,
     Union,
@@ -57,12 +57,6 @@ from toil.lib.io import is_remote_url
 from toil.lib.memoize import memoize
 from toil.lib.misc import StrPath
 from toil.lib.url import URLAccess
-
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired
-else:
-    from typing import NotRequired
-
 from toil.bus import Names
 from toil.common import Config, Toil, addOptions, safeUnpickleFromStream
 from toil.deferred import DeferredFunction

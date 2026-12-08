@@ -28,7 +28,7 @@ from urllib.parse import quote, unquote, urlparse
 
 import requests
 
-from toil.lib.io import file_digest, robust_rmtree
+from toil.lib.io import robust_rmtree
 from toil.lib.retry import retry
 from toil.lib.web import web_session
 
@@ -387,7 +387,7 @@ def fetch_workflow(trs_workflow_id: str, trs_version: str, language: str) -> str
             if filename == primary_descriptor_basename:
                 # This could be it. Open the file off disk and hash it with the right algorithm.
                 file_path = os.path.join(containing_dir, filename)
-                file_hash = file_digest(
+                file_hash = hashlib.file_digest(
                     open(file_path, "rb"), python_hash_name
                 ).hexdigest()
                 if file_hash == primary_descriptor_hash:
