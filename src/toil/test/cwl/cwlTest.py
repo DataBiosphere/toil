@@ -250,6 +250,64 @@ class TestCWLWorkflow:
             # If the workflow runs, it must have had options
             cwltoil.main(args, stdout=st)
 
+    @pytest.mark.parametrize("streamable", [False, True])
+    def test_file_input_overrides_default(
+        self, tmp_path: Path, streamable: bool
+    ) -> None:
+        """A supplied File can override a default without a schema warning."""
+        from toil.cwl import cwltoil
+
+        (tmp_path / "default.txt").write_text("default\n", encoding="utf-8")
+        (tmp_path / "provided.txt").write_text("provided\n", encoding="utf-8")
+        job_file = tmp_path / "job.yml"
+        job_file.write_text(
+            "source:\n  class: File\n  location: provided.txt\n", encoding="utf-8"
+        )
+        tool_file = tmp_path / "tool.cwl"
+        tool_file.write_text(
+            json.dumps(
+                {
+                    "cwlVersion": "v1.2",
+                    "class": "CommandLineTool",
+                    "baseCommand": "cat",
+                    "inputs": {
+                        "source": {
+                            "type": "File",
+                            **({"streamable": True} if streamable else {}),
+                            "default": {"class": "File", "path": "default.txt"},
+                            "inputBinding": {"position": 1},
+                        }
+                    },
+                    "outputs": {"output": {"type": "stdout"}},
+                    "stdout": "output.txt",
+                }
+            ),
+            encoding="utf-8",
+        )
+        out_dir = tmp_path / "out"
+        # Capture validation warnings before cwltool's log filters run.
+        validation_logger = logging.getLogger("cwltool.validation_warnings")
+        with patch.object(
+            validation_logger, "warning", wraps=validation_logger.warning
+        ) as warning:
+            status = cwltoil.main(
+                [
+                    "--logDebug",
+                    "--no-container",
+                    "--outdir",
+                    str(out_dir),
+                    str(tool_file),
+                    str(job_file),
+                ],
+                stdout=StringIO(),
+            )
+        assert status == 0
+        assert (out_dir / "output.txt").read_text(encoding="utf-8") == "provided\n"
+        assert not any(
+            re.search(r"invalid\s+field\s+'streamable'", str(report.args[0]))
+            for report in warning.call_args_list
+        ), warning.call_args_list
+
     def test_cwl_run_dir(self, tmp_path: Path) -> None:
         """
         Test that the CWL image cache location is derived from --runDir.
