@@ -125,13 +125,15 @@ def retry_s3(
     return old_retry(delays=delays, timeout=timeout, predicate=predicate)
 
 
-# Error codes that S3-compatible object stores use to say that an operation is
-# not implemented. Not all stores use the same code, and some report only the
-# HTTP status. "NoSuchTagSet" is what some stores answer to PutBucketTagging.
+# Error codes that S3-compatible object stores might use to say that an
+# operation is not implemented.
+# Note that different implementations will use different codes, and
+# some just use the HTTP status instead.
 UNSUPPORTED_OPERATION_CODES = [
     "NotImplemented",
     "MethodNotAllowed",
     "NotSupported",
+    # This one happens on PutBucketTagging
     "NoSuchTagSet",
     "NotImplementedYet",
 ]
@@ -156,18 +158,12 @@ def operation_unsupported(e: Exception) -> bool:
 @contextmanager
 def unsupported_ok(what: str) -> Iterator[None]:
     """
-    Run an S3 operation that some S3-compatible object stores do not implement,
-    and accept a response saying it is not supported.
-
-    Real AWS S3 implements all of the bucket configuration operations Toil
-    uses, so a "not implemented" answer means we are talking to a store that
-    implements only a subset of the API. Such a store usually also lacks the
-    restriction the operation would have lifted, so it already behaves the way
-    Toil wants and we can continue.
-
-    Swallowing the error here also keeps it out of the retries on the calling
-    function, which would otherwise repeat work that cannot be repeated, like
-    creating a bucket that now already exists.
+    Run an optional S3 operation that might not be supported.
+    
+    This lets us do operations that we need on real AWS S3, but
+    not care if other S3 API implementations don't support them.
+    (Often we end up trying to lift restrictions that only AWS S3 has
+    through AWS S3-specific calls.)
 
     :param what: description of the operation, for the log message.
     """
@@ -201,8 +197,7 @@ def enable_public_objects(bucket_name: str) -> None:
     objects in arbitrary places public, and naming them all in an IAM policy
     would be a very awkward way to do it. So we restore the old behavior.
 
-    A store that does not implement either of these bucket operations is assumed
-    to already allow public access and object ACLs; see unsupported_ok.
+    Ignores unimplemented operations.
     """
 
     s3_client = session.client("s3")
@@ -229,8 +224,7 @@ def enable_encryption(bucket_name: str) -> None:
     their own keys is "flexible". See
     <https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-s3-c-encryption-setting-faq.html>
 
-    A store that does not implement this bucket operation is assumed not to
-    block SSE-C either; see unsupported_ok.
+    Ignores unimplemented operations.
     """
     s3_client = session.client("s3")
 
