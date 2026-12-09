@@ -30,6 +30,10 @@ defaultLines = 1000
 defaultLineLen = 50
 sortMemory = "600M"
 
+# If no file is given, try sorting this file (if it exists)
+DEFAULT_INPUT_FILE = "fileToSort.txt"
+# If no output is given, write to this path
+DEFAULT_OUTPUT_FILE = "sortedFile.txt"
 
 def setup(job, inputFile, N, downCheckpoints, options):
     """
@@ -233,8 +237,14 @@ def main(options=None):
             help="Length of lines in file to sort.",
             type=int,
         )
-        parser.add_argument("--fileToSort", help="The file you wish to sort")
-        parser.add_argument("--outputFile", help="Where the sorted output will go")
+        parser.add_argument("--fileToSort", help=(
+            f"The file you wish to sort. Defaults to {DEFAULT_INPUT_FILE}"
+            f" if present, or a temporary file otherwise."
+        ))
+        parser.add_argument("--outputFile", help=(
+            f"Where the sorted output will go. Defaults to "
+            f"{DEFAULT_OUTPUT_FILE}"
+        ))
         parser.add_argument(
             "--overwriteOutput",
             help="Write over the output file if it already exists.",
@@ -274,7 +284,7 @@ def main(options=None):
         options.mergeMemory = sortMemory
 
     # do some input verification
-    sortedFileName = options.outputFile or "sortedFile.txt"
+    sortedFileName = options.outputFile or DEFAULT_OUTPUT_FILE
     if not options.overwriteOutput and os.path.exists(sortedFileName):
         print(
             f"Output file {sortedFileName} already exists.  "
@@ -282,13 +292,15 @@ def main(options=None):
         )
         exit()
 
-    fileName = options.fileToSort
+    
     if options.fileToSort is None:
-        # make the file ourselves
-        fileName = os.path.join(mkdtemp(), "fileToSort.txt")
-        if os.path.exists(fileName):
+        if os.path.exists(DEFAULT_INPUT_FILE):
+            # Use the default file
+            fileName = DEFAULT_INPUT_FILE
             print(f"Sorting existing file: {fileName}")
         else:
+            # make the file ourselves
+            fileName = os.path.join(mkdtemp(), os.path.basename(DEFAULT_INPUT_FILE))
             print(
                 f"No sort file specified. Generating one automatically called: {fileName}."
             )
@@ -298,6 +310,7 @@ def main(options=None):
     else:
         if not os.path.exists(options.fileToSort):
             raise RuntimeError("File to sort does not exist: %s" % options.fileToSort)
+        fileName = options.fileToSort
 
     if int(options.N) <= 0:
         raise RuntimeError("Invalid value of N: %s" % options.N)

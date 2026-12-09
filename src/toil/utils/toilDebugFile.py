@@ -20,7 +20,6 @@ import sys
 from toil.common import Config, Toil, parser_with_common_options
 from toil.jobStores.fileJobStore import FileJobStore
 from toil.lib.conversions import strtobool
-from toil.lib.io import mkdtemp
 from toil.lib.resources import glob
 from toil.statsAndLogging import set_logging_from_options
 
@@ -56,26 +55,31 @@ def fetchJobStoreFiles(jobStore: FileJobStore, options: argparse.Namespace) -> N
             )
 
 
-def printContentsOfJobStore(job_store: FileJobStore, job_id: str | None = None) -> None:
+def printContentsOfJobStore(
+    job_store: FileJobStore,
+    job_id: str | None = None,
+    listing_path: str | None = None,
+) -> None:
     """
     Fetch a list of all files contained in the job store if nameOfJob is not
     declared, otherwise it only prints out the names of files for that specific
     job for which it can find a match.  Also creates a log file of these file
-    names in a temporary directory.
+    names.
 
     :param job_store: Job store to ask for files from.
     :param job_id: Default is None, which prints out all files in the jobStore.
         If specified, it will print all jobStore files that have been written
         to the jobStore by that job.
+    :param listing_path: Directory to save the file list in.
     """
 
     # TODO: Implement the necessary methods for job stores other than
     # FileJobStore.
 
     if job_id:
-        logFile = os.path.join(mkdtemp(), job_id.replace("/", "_") + "_fileset.txt")
+        logFile = os.path.join(listing_path, job_id.replace("/", "_") + "_fileset.txt")
     else:
-        logFile = os.path.join(mkdtemp(), "jobstore_files.txt")
+        logFile = os.path.join(listing_path, "jobstore_files.txt")
 
     list_of_files = job_store.list_all_file_names(for_job=job_id)
     if os.path.exists(logFile):
@@ -158,7 +162,7 @@ def main() -> None:
         # Log filenames and create a file containing these names in cwd
 
         if isinstance(jobStore, FileJobStore):
-            printContentsOfJobStore(job_store=jobStore)
+            printContentsOfJobStore(job_store=jobStore, listing_path=".")
         else:
             logger.critical("Can only list files from file-based job stores")
             sys.exit(1)

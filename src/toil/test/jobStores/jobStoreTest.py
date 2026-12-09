@@ -119,7 +119,8 @@ class AbstractJobStoreTest:
 
         def setUp(self):
             super().setUp()
-            self.namePrefix = mkdtemp() + "jobstore-test-" + str(uuid.uuid4())
+            self.temp_dir = mkdtemp()
+            self.namePrefix = "jobstore-test-" + str(uuid.uuid4())
             self.config = self._createConfig()
 
             # Jobstores to be used in testing.
@@ -1472,7 +1473,7 @@ class FileJobStoreTest(AbstractJobStoreTest.Test):
     def _createJobStore(self):
         # Make a FileJobStore with an artificially low fan out threshold, to
         # make sure to test fan out logic
-        return FileJobStore(self.namePrefix, fanOut=2)
+        return FileJobStore(os.path.join(self.temp_dir, self.namePrefix), fanOut=2)
 
     def _corruptJobStore(self):
         assert isinstance(self.jobstore_initialized, FileJobStore)  # type hint
@@ -1573,14 +1574,14 @@ class FileJobStoreTest(AbstractJobStoreTest.Test):
         try:
             # Grab a temp directory to make files in. Make sure it's on the
             # same device as everything else.
-            temp_dir = os.path.abspath(self.namePrefix + "-import")
+            temp_dir = os.path.abspath(os.path.join(self.temp_dir, self.namePrefix + "-import"))
             os.mkdir(temp_dir)
             to_import = os.path.join(temp_dir, "import-me")
             with open(to_import, "w") as f:
                 f.write("test")
 
             # And a temp directory next to the job store to download to
-            download_dir = os.path.abspath(self.namePrefix + "-dl")
+            download_dir = os.path.abspath(os.path.join(self.temp_dir, self.namePrefix + "-dl"))
             os.mkdir(download_dir)
 
             # Import it as a symlink
@@ -1642,7 +1643,10 @@ class FileJobStoreTest(AbstractJobStoreTest.Test):
             config = self._createConfig()
             config.symlink_job_store_reads = should_link
             store = FileJobStore(
-                self.namePrefix + ("-link" if should_link else "-nolink")
+                os.path.join(
+                    self.temp_dir,
+                    self.namePrefix + ("-link" if should_link else "-nolink")
+                )
             )
             store.initialize(config)
 

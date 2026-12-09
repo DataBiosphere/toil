@@ -56,7 +56,7 @@ class AbstractClusterTest(ToilTest):
         return get_best_aws_zone()
 
     @cached_property
-    def aws() -> "AWSConnectionManager":
+    def aws(self) -> "AWSConnectionManager":
         """Get connection to AWS."""
         from toil.lib.aws.session import AWSConnectionManager
         return AWSConnectionManager()
