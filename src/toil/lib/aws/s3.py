@@ -44,6 +44,7 @@ from toil.lib.aws.utils import (
     enable_encryption,
     enable_public_objects,
     flatten_tags,
+    unsupported_ok,
 )
 from toil.lib.conversions import MB, MIB, TB, modify_url
 from toil.lib.misc import printq
@@ -127,8 +128,14 @@ def create_s3_bucket(
     bucket.wait_until_exists()
 
     tags = build_tag_dict_from_env() if tags is None else tags
-    bucket_tagging = s3_resource.BucketTagging(bucket_name)
-    bucket_tagging.put(Tagging={"TagSet": flatten_tags(tags)})  # type: ignore
+    if tags:
+        # Only touch the bucket's tagging subresource if we actually have tags
+        # to set. Some S3-compatible stores do not implement bucket tagging,
+        # and there is no reason to contact the subresource with an empty tag
+        # set.
+        bucket_tagging = s3_resource.BucketTagging(bucket_name)
+        with unsupported_ok(f"tagging bucket {bucket_name}"):
+            bucket_tagging.put(Tagging={"TagSet": flatten_tags(tags)})  # type: ignore
 
     # Note that if any of these other retry-able calls runs out of retries, we
     # hit the retries on this parent function, but they all fail because the
