@@ -16,7 +16,7 @@ from toil.batchSystems.abstractBatchSystem import (
 )
 from toil.common import Config
 from toil.lib.misc import CalledProcessErrorStderr
-from toil.worker import WALLTIME_SIGNAL, WALLTIME_EXIT_CODE
+from toil.worker import TIME_LIMIT_ENV_VAR, WALLTIME_SIGNAL, WALLTIME_EXIT_CODE
 
 from toil.test import ToilTest
 
@@ -294,6 +294,17 @@ def call_sinfo(*_) -> str:
         """
     )
     return stdout
+
+
+def exported(command: list[str]) -> list[str]:
+    """
+    Get the values an sbatch command line passes to --export, or an empty
+    list if it has no --export.
+    """
+    for arg in command:
+        if arg.startswith("--export="):
+            return arg.removeprefix("--export=").split(",")
+    return []
 
 
 class FakeBatchSystem(BatchSystemSupport):
@@ -764,17 +775,39 @@ class SlurmTest(ToilTest):
 
         # Without any overrides, we need --export=ALL
         command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
-        assert "--export=ALL" in command
+        assert "ALL" in exported(command)
 
         # With overrides, we don't get --export=ALL
         self.worker.boss.config.slurm_args = "--export=foo"
         command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
-        assert "--export=ALL" not in command
+        assert "ALL" not in exported(command)
 
         # With --export-file, we don't get --export=ALL as documented.
         self.worker.boss.config.slurm_args = "--export-file=./thefile.txt"
         command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
-        assert "--export=ALL" not in command
+        assert "ALL" not in exported(command)
+
+    def test_prepareSbatch_time_limit_env(self):
+        """The worker is told the time limit its batch job is submitted with."""
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        ps = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
+        self.worker.boss.partitions = ps
+
+        # From the walltime
+        command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
+        assert f"{TIME_LIMIT_ENV_VAR}=5" in exported(command)
+
+        # From a --time override, which replaces the walltime
+        self.worker.boss.config.slurm_args = "--time=10:00:00"
+        command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
+        assert f"{TIME_LIMIT_ENV_VAR}=36000" in exported(command)
+
+        # Not at all without a time limit
+        self.worker.boss.config.slurm_args = None
+        command = self.worker.prepareSbatch(1, 100, 0, 0, "job5", None, None)
+        assert not any(
+            v.startswith(f"{TIME_LIMIT_ENV_VAR}=") for v in exported(command)
+        )
 
     def test_option_detector(self):
         detector = toil.batchSystems.slurm.option_detector("foobar", "f")

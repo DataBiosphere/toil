@@ -39,7 +39,7 @@ from toil.job import JobDescription, Requirer
 from toil.lib.conversions import strtobool
 from toil.lib.misc import CalledProcessErrorStderr, call_command
 from toil.statsAndLogging import TRACE
-from toil.worker import WALLTIME_EXIT_CODE, WALLTIME_SIGNAL
+from toil.worker import TIME_LIMIT_ENV_VAR, WALLTIME_EXIT_CODE, WALLTIME_SIGNAL
 
 logger = logging.getLogger(__name__)
 
@@ -1006,6 +1006,11 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                 # We don't have any export overrides so we need to start with
                 # an ALL
                 export_list.append("ALL")
+
+            if time_limit:
+                # Tell the worker its time limit, so it only chains jobs that
+                # fit in the time left.
+                environment[TIME_LIMIT_ENV_VAR] = str(time_limit)
 
             if environment:
                 argList = []
