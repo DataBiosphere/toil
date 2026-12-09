@@ -75,6 +75,9 @@ def printContentsOfJobStore(
 
     # TODO: Implement the necessary methods for job stores other than
     # FileJobStore.
+    
+    if listing_path is None:
+        listing_path = ""
 
     if job_id:
         logFile = os.path.join(listing_path, job_id.replace("/", "_") + "_fileset.txt")
