@@ -157,6 +157,16 @@ def nextChainable(
             "Preemptibility is different for the next job, returning to the leader"
         )
         return None
+    if successor.accelerators != predecessor.accelerators:
+        # A chained job runs in its predecessor's allocation, so if the
+        # accelerator requirements differ it would run without accelerators it
+        # needs, or hold accelerators it does not use.
+        logger.debug(
+            "The next job needs accelerators %s but this job has %s, so finishing",
+            successor.accelerators,
+            predecessor.accelerators,
+        )
+        return None
     if successor.predecessorNumber > 1:
         logger.debug(
             "The next job has multiple predecessors; we must return to the leader."

@@ -28,7 +28,6 @@ from toil.test import (
     pneeds_aws_ec2,
     slow,
 )
-from toil.test.cwl.cwlTest import TestCWLv12Conformance
 
 if TYPE_CHECKING:
     from toil.lib.aws.session import AWSConnectionManager
@@ -244,6 +243,8 @@ class CWLOnARMTest(AbstractClusterTest):
     @needs_env_var("CI_COMMIT_SHA", "a git commit sha")
     def test_cwl_on_arm(self) -> None:
         # Import the test we want to run remotely, so we know right away if it exists.
+        from toil.test.cwl.cwlTest import TestCWLv12Conformance
+        
         test_class = TestCWLv12Conformance
         test_method = test_class.test_run_conformance
 
