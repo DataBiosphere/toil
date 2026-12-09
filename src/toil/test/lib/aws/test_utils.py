@@ -76,11 +76,12 @@ class UnsupportedOKTest(ToilTest):
     S3-compatible store and nothing else.
     """
 
-    def _client_error(self, code: str, status: int) -> ClientError:
+    def _client_error(self, code: str, status: int) -> "ClientError":
         response: Any = {
             "Error": {"Code": code, "Message": "nope"},
             "ResponseMetadata": {"HTTPStatusCode": status},
         }
+        from botocore.exceptions import ClientError
         return ClientError(response, "OperationName")
 
     def test_unsupported_is_accepted(self) -> None:
@@ -97,6 +98,7 @@ class UnsupportedOKTest(ToilTest):
     def test_real_errors_propagate(self) -> None:
         """Errors that are not "not implemented" must not be swallowed."""
         from toil.lib.aws.utils import unsupported_ok
+        from botocore.exceptions import ClientError
         with self.assertRaises(ClientError):
             with unsupported_ok("doing a thing"):
                 raise self._client_error("AccessDenied", 403)
