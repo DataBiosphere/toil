@@ -2139,7 +2139,7 @@ class Job:
 
         :return: True if the followOnJob is a follow-on of this job, else False.
         """
-        return self.description.hasChild(followOnJob.jobStoreID)
+        return self.description.hasFollowOn(followOnJob.jobStoreID)
 
     def addService(
         self, service: Job.Service, parentService: Job.Service | None = None
