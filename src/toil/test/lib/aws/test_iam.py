@@ -68,9 +68,12 @@ class IAMTest(ToilTest):
 
     @needs_aws_s3  # mock is incomplete, this avoid 'botocore.exceptions.NoCredentialsError: Unable to locate credentials'
     def test_get_policy_permissions(self) -> None:
+        # If we want to mock AWS for all of Toil, we need to make sure we're
+        # using a fresh session cache.
+        from toil.lib.aws.session import clean_session
         # TODO: Can we just depend on moto always and @mock_aws this whole function?
         from moto import mock_aws
-        with mock_aws():
+        with clean_session(), mock_aws():
             import boto3
             from toil.lib.aws import iam
 
