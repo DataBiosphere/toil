@@ -165,8 +165,8 @@ class IAMTest(ToilTest):
                 "iam:TagInstanceProfile",
                 "iam:DeleteRole",
             }
-        assert actions_set == expected_actions
-        assert notactions_set == set()
+        assert actions_set == expected_actions, f"Got {actions_set} but expected {expected_actions}"
+        assert notactions_set == set(), f"Got {notactions_set} but expected nothing"
 
     @needs_aws_s3
     def test_create_delete_iam_role(self) -> None:
