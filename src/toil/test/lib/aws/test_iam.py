@@ -153,7 +153,9 @@ class IAMTest(ToilTest):
                     }
                 ),
             )
-
+            
+            # Now that the mock AWS is dilled with permissions, query the
+            # permissions and make sure we see the right stuff.
             actions_collection = iam.get_policy_permissions("us-west-2")
 
             actions_set = set(actions_collection["*"]["Action"])
