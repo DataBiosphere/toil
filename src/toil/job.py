@@ -22,7 +22,6 @@ import logging
 import math
 import os
 import pickle
-import sys
 import time
 import uuid
 from abc import ABCMeta, abstractmethod
@@ -39,6 +38,7 @@ from typing import (
     Literal,
     NamedTuple,
     NoReturn,
+    NotRequired,
     TypedDict,
     TypeVar,
     Union,
@@ -46,7 +46,7 @@ from typing import (
     overload,
 )
 from collections.abc import Iterable
-from typing_extensions import reveal_type, ParamSpec
+from typing_extensions import ParamSpec
 from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -57,12 +57,6 @@ from toil.lib.io import is_remote_url
 from toil.lib.memoize import memoize
 from toil.lib.misc import StrPath
 from toil.lib.url import URLAccess
-
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired
-else:
-    from typing import NotRequired
-
 from toil.bus import Names
 from toil.common import Config, Toil, addOptions, safeUnpickleFromStream
 from toil.deferred import DeferredFunction
@@ -2602,9 +2596,7 @@ class Job:
     ####################################################
 
     P = ParamSpec("P")
-    # TODO: sphinx-autodoc-typehints 3.0.1 can't understand P unquoted, and we
-    # can't upgrade until we drop Python 3.10.
-    def defer(self, function: Callable["P", Any], *args: "P.args", **kwargs: "P.kwargs") -> None:
+    def defer(self, function: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> None:
         """
         Register a deferred function, i.e. a callable that will be invoked after the current
         attempt at running this job concludes. A job attempt is said to conclude when the job

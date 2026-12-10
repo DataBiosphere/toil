@@ -59,7 +59,7 @@ def get_user_name() -> str:
 
 def utc_now() -> datetime.datetime:
     """Return a datetime in the UTC timezone corresponding to right now."""
-    return datetime.datetime.utcnow().replace(tzinfo=datetime.timezone.utc)
+    return datetime.datetime.utcnow().replace(tzinfo=datetime.UTC)
 
 
 def unix_now_ms() -> float:
@@ -72,7 +72,7 @@ def unix_seconds_to_timestamp(timestamp: float) -> str:
     Convert a time in seconds since the Unix epoch to an ISO 8601 string.
     """
     return datetime.datetime.fromtimestamp(
-        timestamp, tz=datetime.timezone.utc
+        timestamp, tz=datetime.UTC
     ).isoformat()
 
 
@@ -81,7 +81,7 @@ def unix_seconds_to_local_time(timestamp: float) -> datetime.datetime:
     Returns a local time corresponding to the given number of seconds since the Unix epoch.
     """
     return datetime.datetime.fromtimestamp(
-        timestamp, tz=datetime.timezone.utc
+        timestamp, tz=datetime.UTC
     ).astimezone()
 
 

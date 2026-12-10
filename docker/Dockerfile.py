@@ -25,8 +25,7 @@ python = f'python{sys.version_info[0]}.{sys.version_info[1]}'
 pip = f'{python} -m pip'
 
 # Debian and Ubuntu don't package ensurepip by default so the python-venv package must be installed
-python_packages = {'python3.10': ['python3.10-distutils', 'python3.10-venv'],
-                   'python3.11': ['python3.11-distutils', 'python3.11-venv'],
+python_packages = {'python3.11': ['python3.11-distutils', 'python3.11-venv'],
                    'python3.12': ['python3.12-venv'],
                    'python3.13': ['python3.13-venv'],
                    'python3.14': ['python3.14-venv'],
@@ -82,20 +81,13 @@ dependencies = ' '.join(python_packages[python] +
                          'libbz2-dev',
                          'liblzma-dev'])
 
-# pymesos's http-parser dependency can't build on Python later than 3.10, as
-# released in 0.9.0. The upstream pymesos can, but we write it out of Toil's
-# dependencies on later Python versions, since a working http-parser is not
-# available in PyPI. So we need to manually inject a working http-parser, and
-# pymesos, into the Docker images.
-extra_mesos_python_modules = {
-    'python3.10': [],
-    'python3.11': ['http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3', 'pymesos==0.3.15'],
-    'python3.12': ['http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3', 'pymesos==0.3.15'],
-    'python3.13': ['http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3', 'pymesos==0.3.15'],
-    'python3.14': ['http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3', 'pymesos==0.3.15']
-}
-
-extra_python_modules = " ".join(extra_mesos_python_modules[python])
+# pymesos's http-parser dependency in PyPI doesn't build on supported Python
+# versions, so the mesos extra installs nothing. Install pymesos with a
+# working http-parser into the Docker images.
+extra_python_modules = " ".join([
+    'http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3',
+    'pymesos==0.3.15',
+])
 
 
 def heredoc(s):
