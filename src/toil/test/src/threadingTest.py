@@ -3,6 +3,7 @@ import multiprocessing
 import os
 import io
 import random
+import sys
 import time
 import traceback
 from functools import partial
@@ -10,6 +11,7 @@ from pathlib import Path
 import errno
 
 from toil.lib.threading import LastProcessStandingArena, cpu_count, global_mutex, safe_lock, safe_unlock_and_close, parse_quota_cgroups2
+from toil.lib.threading import ensure_filesystem_lockable
 from unittest.mock import patch
 
 import pytest
@@ -20,6 +22,14 @@ log = logging.getLogger(__name__)
 
 class TestThreading:
     """Test Toil threading/synchronization tools."""
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="Only Linux probes with stat")
+    def test_filesystem_probe_without_stat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unavailable stat executable does not prevent using an existing path."""
+        monkeypatch.setenv("PATH", str(tmp_path))
+        ensure_filesystem_lockable(tmp_path)
 
     def testGlobalMutexOrdering(self, tmp_path: Path) -> None:
         for it in range(10):
