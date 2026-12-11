@@ -15,10 +15,6 @@ import json
 import logging
 from uuid import uuid4
 
-import boto3
-from moto import mock_aws
-
-from toil.lib.aws import iam
 from toil.test import ToilTest, needs_aws_s3
 
 logger = logging.getLogger(__name__)
@@ -29,6 +25,7 @@ class IAMTest(ToilTest):
     """Check that given permissions and associated functions perform correctly"""
 
     def test_permissions_iam(self) -> None:
+        from toil.lib.aws import iam
         granted_perms = {"*": {"Action": ["ec2:*", "iam:*", "s3:*"], "NotAction": []}}
         assert (
             iam.policy_permissions_allow(
@@ -45,6 +42,7 @@ class IAMTest(ToilTest):
         )
 
     def test_negative_permissions_iam(self) -> None:
+        from toil.lib.aws import iam
         granted_perms = {"*": {"Action": ["ec2:*", "s3:*"], "NotAction": []}}
         assert (
             iam.policy_permissions_allow(
@@ -61,111 +59,123 @@ class IAMTest(ToilTest):
         )
 
     def test_wildcard_handling(self) -> None:
+        from toil.lib.aws import iam
         assert iam.permission_matches_any("iam:CreateRole", ["iam:Create**"]) is True
         assert iam.permission_matches_any("iam:GetUser", ["iam:???????"]) is True
         assert iam.permission_matches_any("iam:ListRoleTags", ["iam:*?*Tags"]) is True
         assert iam.permission_matches_any("iam:*", ["*"]) is True
         assert iam.permission_matches_any("ec2:*", ["iam:*"]) is False
 
-    @mock_aws
     @needs_aws_s3  # mock is incomplete, this avoid 'botocore.exceptions.NoCredentialsError: Unable to locate credentials'
     def test_get_policy_permissions(self) -> None:
-        mock_iam = boto3.client("iam")
+        # If we want to mock AWS for all of Toil, we need to make sure we're
+        # using a fresh session cache.
+        from toil.lib.aws.session import clean_session
+        # TODO: Can we just depend on moto always and @mock_aws this whole function?
+        from moto import mock_aws
+        with clean_session(), mock_aws():
+            import boto3
+            from toil.lib.aws import iam
 
-        # username that moto pretends we have from client.get_user()
-        user_name = "default_user"
-        mock_iam.create_user(UserName=user_name)
+            mock_iam = boto3.client("iam")
 
-        group_name = "default_group"
-        mock_iam.create_group(GroupName=group_name)
+            # username that moto pretends we have from client.get_user()
+            user_name = "default_user"
+            mock_iam.create_user(UserName=user_name)
 
-        mock_iam.add_user_to_group(GroupName=group_name, UserName=user_name)
+            group_name = "default_group"
+            mock_iam.create_group(GroupName=group_name)
 
-        policy_response = mock_iam.create_policy(
-            PolicyName="test_iam_createrole",
-            PolicyDocument=json.dumps(
-                {
-                    "Version": "2012-10-17",  # represents version language
-                    "Statement": [
-                        {"Effect": "Allow", "Action": "iam:CreateRole", "Resource": "*"}
-                    ],
-                }
-            ),
-        )
-        # attached user policy
-        mock_iam.attach_user_policy(
-            UserName=user_name, PolicyArn=policy_response["Policy"]["Arn"]
-        )
+            mock_iam.add_user_to_group(GroupName=group_name, UserName=user_name)
 
-        # inline user policy
-        mock_iam.put_user_policy(
-            UserName=user_name,
-            PolicyName="test_iam_createinstanceprofile",
-            PolicyDocument=json.dumps(
-                {
-                    "Version": "2012-10-17",  # represents version language
-                    "Statement": [
-                        {
-                            "Effect": "Allow",
-                            "Action": "iam:CreateInstanceProfile",
-                            "Resource": "*",
-                        }
-                    ],
-                }
-            ),
-        )
+            policy_response = mock_iam.create_policy(
+                PolicyName="test_iam_createrole",
+                PolicyDocument=json.dumps(
+                    {
+                        "Version": "2012-10-17",  # represents version language
+                        "Statement": [
+                            {"Effect": "Allow", "Action": "iam:CreateRole", "Resource": "*"}
+                        ],
+                    }
+                ),
+            )
+            # attached user policy
+            mock_iam.attach_user_policy(
+                UserName=user_name, PolicyArn=policy_response["Policy"]["Arn"]
+            )
 
-        # group policies
-        policy_response = mock_iam.create_policy(
-            PolicyName="test_iam_taginstanceprofile",
-            PolicyDocument=json.dumps(
-                {
-                    "Version": "2012-10-17",  # represents version language
-                    "Statement": [
-                        {
-                            "Effect": "Allow",
-                            "Action": "iam:TagInstanceProfile",
-                            "Resource": "*",
-                        }
-                    ],
-                }
-            ),
-        )
-        # attached group policy
-        mock_iam.attach_group_policy(
-            GroupName=group_name, PolicyArn=policy_response["Policy"]["Arn"]
-        )
+            # inline user policy
+            mock_iam.put_user_policy(
+                UserName=user_name,
+                PolicyName="test_iam_createinstanceprofile",
+                PolicyDocument=json.dumps(
+                    {
+                        "Version": "2012-10-17",  # represents version language
+                        "Statement": [
+                            {
+                                "Effect": "Allow",
+                                "Action": "iam:CreateInstanceProfile",
+                                "Resource": "*",
+                            }
+                        ],
+                    }
+                ),
+            )
 
-        # inline group policy
-        mock_iam.put_group_policy(
-            GroupName=group_name,
-            PolicyName="test_iam_deleterole",
-            PolicyDocument=json.dumps(
-                {
-                    "Version": "2012-10-17",  # represents version language
-                    "Statement": [
-                        {"Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "*"}
-                    ],
-                }
-            ),
-        )
+            # group policies
+            policy_response = mock_iam.create_policy(
+                PolicyName="test_iam_taginstanceprofile",
+                PolicyDocument=json.dumps(
+                    {
+                        "Version": "2012-10-17",  # represents version language
+                        "Statement": [
+                            {
+                                "Effect": "Allow",
+                                "Action": "iam:TagInstanceProfile",
+                                "Resource": "*",
+                            }
+                        ],
+                    }
+                ),
+            )
+            # attached group policy
+            mock_iam.attach_group_policy(
+                GroupName=group_name, PolicyArn=policy_response["Policy"]["Arn"]
+            )
 
-        actions_collection = iam.get_policy_permissions("us-west-2")
+            # inline group policy
+            mock_iam.put_group_policy(
+                GroupName=group_name,
+                PolicyName="test_iam_deleterole",
+                PolicyDocument=json.dumps(
+                    {
+                        "Version": "2012-10-17",  # represents version language
+                        "Statement": [
+                            {"Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "*"}
+                        ],
+                    }
+                ),
+            )
+            
+            # Now that the mock AWS is dilled with permissions, query the
+            # permissions and make sure we see the right stuff.
+            actions_collection = iam.get_policy_permissions("us-west-2")
 
-        actions_set = set(actions_collection["*"]["Action"])
-        notactions_set = set(actions_collection["*"]["NotAction"])
+            actions_set = set(actions_collection["*"]["Action"])
+            notactions_set = set(actions_collection["*"]["NotAction"])
 
-        expected_actions = {
-            "iam:CreateRole",
-            "iam:CreateInstanceProfile",
-            "iam:TagInstanceProfile",
-            "iam:DeleteRole",
-        }
-        assert actions_set == expected_actions
-        assert notactions_set == set()
+            expected_actions = {
+                "iam:CreateRole",
+                "iam:CreateInstanceProfile",
+                "iam:TagInstanceProfile",
+                "iam:DeleteRole",
+            }
+        assert actions_set == expected_actions, f"Got {actions_set} but expected {expected_actions}"
+        assert notactions_set == set(), f"Got {notactions_set} but expected nothing"
 
     @needs_aws_s3
     def test_create_delete_iam_role(self) -> None:
+        from toil.lib.aws import iam
         region = "us-west-2"
         role_name = f'test{str(uuid4()).replace("-", "")}'
         with self.subTest("Create role w/policies."):

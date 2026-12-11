@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import collections
+from contextlib import contextmanager
 import logging
 import os
 import threading
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import TYPE_CHECKING, Iterator, Literal, cast, overload
 
 import boto3
 import boto3.resources.base
@@ -297,6 +298,22 @@ class AWSConnectionManager:
 # If you don't want your own AWSConnectionManager, we have a global one and some global functions
 _global_manager = AWSConnectionManager()
 
+# For testing, we might need to be able to ensure that a test is working with
+# fresh global state and not using connections cached from previous tests. This
+# is especially important if the test expects to be able to mock AWS.
+
+@contextmanager
+def clean_session() -> Iterator[None]:
+    """
+    Context manager that ensures code inside it has isolated Boto3 sessions.
+
+    Prevents connections from being cached across entry and across exit.
+    """
+    global _global_manager
+    old_manager = _global_manager = AWSConnectionManager()
+    _global_manager = AWSConnectionManager()
+    yield
+    _global_manager = old_manager
 
 def establish_boto3_session(region_name: str | None = None) -> Session:
     """
