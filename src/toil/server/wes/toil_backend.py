@@ -35,6 +35,7 @@ from toil.server.utils import (
     connect_to_workflow_state_store,
 )
 from toil.server.wes.abstract_backend import (
+    MalformedRequestException,
     OperationForbidden,
     TaskLog,
     VersionNotImplementedException,
@@ -509,13 +510,29 @@ class ToilBackend(WESBackend):
     def list_runs(
         self, page_size: int | None = None, page_token: str | None = None
     ) -> dict[str, Any]:
-        """List the workflow runs."""
-        # TODO: implement pagination
+        """
+        List the workflow runs, sorted by run ID.
+
+        :param page_size: The most runs to return. All runs if not set.
+        :param page_token: The ``next_page_token`` of the previous page.
+        """
+        # The page token is the index of the first run on the page.
+        try:
+            start = int(page_token) if page_token else 0
+        except ValueError:
+            raise MalformedRequestException(f"Invalid page_token: {page_token}")
+        if start < 0:
+            raise MalformedRequestException(f"Invalid page_token: {page_token}")
+        if page_size is not None and page_size < 1:
+            raise MalformedRequestException(f"Invalid page_size: {page_size}")
+
+        runs = sorted(self.get_runs())
+        end = len(runs) if page_size is None else start + page_size
         return {
-            "workflows": [
-                {"run_id": run_id, "state": state} for run_id, state in self.get_runs()
+            "runs": [
+                {"run_id": run_id, "state": state} for run_id, state in runs[start:end]
             ],
-            "next_page_token": "",
+            "next_page_token": str(end) if end < len(runs) else "",
         }
 
     @handle_errors
