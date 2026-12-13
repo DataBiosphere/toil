@@ -25,12 +25,13 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from celery.exceptions import SoftTimeLimitExceeded  # type: ignore
+import celery.result  # type: ignore
 import celery.states  # type: ignore
 
 import toil.server.wes.amazon_wes_utils as amazon_wes_utils
 from toil.common import Toil
 from toil.jobStores.utils import generate_locator
-from toil.server.celery_app import celery
+from toil.server.celery_app import celery as celery_app
 from toil.server.utils import (
     MAX_CANCELING_SECONDS,
     TERMINAL_STATES,
@@ -475,7 +476,7 @@ def run_wes_task(
 
 
 # Wrap the task function as a Celery task
-run_wes = celery.task(name="run_wes")(run_wes_task)
+run_wes = celery_app.task(name="run_wes")(run_wes_task)
 
 
 def cancel_run(task_id: str) -> None:
@@ -483,7 +484,7 @@ def cancel_run(task_id: str) -> None:
     Send a signal to the process that is running Celery task task_id.
     """
     # Celery uses SIGUSR1 for raising SoftTimeLimitExceeded.
-    celery.control.terminate(task_id, signal="SIGUSR1")
+    celery_app.control.terminate(task_id, signal="SIGUSR1")
 
 
 class TaskRunner:
