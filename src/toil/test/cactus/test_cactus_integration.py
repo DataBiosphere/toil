@@ -4,6 +4,9 @@ import uuid
 from toil.provisioners import cluster_factory
 from toil.test.provisioners.clusterTest import AbstractClusterTest
 
+from toil.test import pneeds_aws_ec2
+
+pytestmark = pneeds_aws_ec2  # this entire file needs AWS EC2
 
 class CactusIntegrationTest(AbstractClusterTest):
     """
