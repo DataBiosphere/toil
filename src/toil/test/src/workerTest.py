@@ -42,7 +42,7 @@ class WorkerTests(ToilTest):
             preemptible: bool = True,
             checkpoint: bool = False,
             local: bool | None = None,
-            accelerators: list[dict] | None = None,
+            accelerators: list[str] | None = None,
         ):
             """
             Create a JobDescription with no command (representing a Job that
@@ -129,22 +129,23 @@ class WorkerTests(ToilTest):
             getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
             self.assertEqual(nextChainable(jobDesc1, self.jobStore, self.config), None)
 
-            def gpu() -> list[dict]:
-                return [{"count": 1, "kind": "gpu"}]
-
-            def fpga() -> list[dict]:
-                return [{"count": 1, "kind": "fpga"}]
-
-            for before, after in ((None, gpu()), (gpu(), None), (gpu(), fpga())):
-                jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=before)
-                jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=after)
+            # Any difference in accelerators should be disallowed: the
+            # successor would lack ones it needs or hold ones it does not use.
+            for accelerators1, accelerators2 in (
+                (["cuda:1"], []),
+                ([], ["cuda:1"]),
+                (["cuda:2"], ["cuda:1"]),
+            ):
+                jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=accelerators1)
+                jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=accelerators2)
                 getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
                 self.assertEqual(
                     nextChainable(jobDesc1, self.jobStore, self.config), None
                 )
 
-            jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=gpu())
-            jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=gpu())
+            # Identical accelerators should be chainable.
+            jobDesc1 = createTestJobDesc(1, 2, 3, accelerators=["cuda:1"])
+            jobDesc2 = createTestJobDesc(1, 2, 3, accelerators=["cuda:1"])
             getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
             chainable = nextChainable(jobDesc1, self.jobStore, self.config)
             self.assertNotEqual(chainable, None)

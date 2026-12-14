@@ -1089,9 +1089,9 @@ class KubernetesBatchSystem(BatchSystemCleanupSupport):
             resources = self._acquired_resources.get(job_name)
             if not resources:
                 logger.warning(f"Cannot get the acquired resources from {job_name}")
-                return
-            self._release_acquired_resources(resources, notify=resource_notify)
-            del self._acquired_resources[job_name]
+            else:
+                self._release_acquired_resources(resources, notify=resource_notify)
+                del self._acquired_resources[job_name]
 
     def issueBatchJob(
         self,
