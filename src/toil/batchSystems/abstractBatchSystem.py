@@ -115,18 +115,6 @@ class WorkerCleanupInfo(NamedTuple):
     """
 
 
-class JobEnvironmentVariables(NamedTuple):
-    """
-    Environment variables a batch system sets for each job it runs.
-
-    A variable belongs to the set if its name is in ``names`` or starts with
-    one of ``prefixes``.
-    """
-
-    names: frozenset[str] = frozenset()
-    prefixes: tuple[str, ...] = ()
-
-
 class AbstractBatchSystem(ABC):
     """An abstract base class to represent the interface the batch system must provide to Toil."""
 
@@ -300,14 +288,15 @@ class AbstractBatchSystem(ABC):
         raise NotImplementedError()
 
     @classmethod
-    def job_environment_variables(cls) -> JobEnvironmentVariables:
+    def get_reserved_environment_variables(cls) -> set[str]:
         """
-        Get the environment variables this batch system sets for each job.
+        Get the environment variables this batch system reserves for itself.
 
-        A worker keeps its own values for these instead of taking the leader's,
-        in addition to the variables of the grid batch systems Toil ships with.
+        A worker keeps its own values of these instead of taking the leader's.
+
+        :return: Regular expressions, each matching whole variable names.
         """
-        return JobEnvironmentVariables()
+        return set()
 
     @classmethod
     def add_options(cls, parser: ArgumentParser | _ArgumentGroup) -> None:

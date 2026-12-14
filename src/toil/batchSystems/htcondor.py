@@ -388,3 +388,6 @@ class HTCondorBatchSystem(AbstractGridEngineBatchSystem):
             # Each variable should be separated by a single space
             return '"' + " ".join(env_items) + '"'
 
+    @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        return {"_CONDOR_.*"}

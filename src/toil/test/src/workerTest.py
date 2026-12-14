@@ -15,7 +15,10 @@
 import os
 from unittest.mock import patch
 
-from toil.batchSystems.abstractBatchSystem import JobEnvironmentVariables
+from toil.batchSystems.gridengine import GridEngineBatchSystem
+from toil.batchSystems.lsf import LSFBatchSystem
+from toil.batchSystems.slurm import SlurmBatchSystem
+from toil.batchSystems.torque import TorqueBatchSystem
 from toil.common import Config
 from toil.job import CheckpointJobDescription, JobDescription
 from toil.jobStores.fileJobStore import FileJobStore
@@ -155,22 +158,26 @@ class ApplyLeaderEnvironmentTests(ToilTest):
             apply_leader_environment({"MAGIC_ENV_VAR_123": "leader"})
             self.assertEqual(os.environ["MAGIC_ENV_VAR_123"], "leader")
 
-    def test_keeps_own_batch_system_job_variables(self) -> None:
-        """
-        Variables a batch system sets for each job keep the worker's value,
-        whether matched by prefix or by name.
-        """
-        names = ["SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "_CONDOR_SLOT", "JOB_ID"]
-        with patch.dict(os.environ, {name: "worker" for name in names}):
-            apply_leader_environment({name: "leader" for name in names})
-            for name in names:
+    def test_keeps_variables_grid_batch_systems_reserve(self) -> None:
+        """Each grid batch system's variables keep the worker's value."""
+        for batch_system, name in [
+            (SlurmBatchSystem, "SLURM_JOB_ID"),
+            (TorqueBatchSystem, "PBS_JOBID"),
+            (LSFBatchSystem, "LSB_JOBID"),
+            (GridEngineBatchSystem, "JOB_ID"),
+        ]:
+            with patch.dict(os.environ, {name: "worker"}):
+                apply_leader_environment(
+                    {name: "leader"},
+                    batch_system.get_reserved_environment_variables(),
+                )
                 self.assertEqual(os.environ[name], "worker", name)
 
-    def test_does_not_add_batch_system_job_variables(self) -> None:
-        """A batch system job variable the worker lacks stays unset."""
+    def test_does_not_add_reserved_variables(self) -> None:
+        """A reserved variable the worker lacks stays unset."""
         with patch.dict(os.environ):
             os.environ.pop("SLURM_JOB_ID", None)
-            apply_leader_environment({"SLURM_JOB_ID": "leader"})
+            apply_leader_environment({"SLURM_JOB_ID": "leader"}, {"SLURM_.*"})
             self.assertNotIn("SLURM_JOB_ID", os.environ)
 
     def test_merges_path(self) -> None:
@@ -179,16 +186,8 @@ class ApplyLeaderEnvironmentTests(ToilTest):
             apply_leader_environment({"PATH": "/leader/bin"})
             self.assertEqual(os.environ["PATH"], "/leader/bin:/worker/bin")
 
-    def test_keeps_variables_the_batch_system_declares(self) -> None:
-        """
-        Variables the batch system declares, by name or prefix, keep the
-        worker's value.
-        """
-        declared = JobEnvironmentVariables(
-            names=frozenset({"NODE_RANK"}), prefixes=("PLUGIN_",)
-        )
-        names = ["NODE_RANK", "PLUGIN_NODELIST"]
-        with patch.dict(os.environ, {name: "worker" for name in names}):
-            apply_leader_environment({name: "leader" for name in names}, declared)
-            for name in names:
-                self.assertEqual(os.environ[name], "worker", name)
+    def test_matches_whole_variable_names(self) -> None:
+        """A pattern that matches only part of a name doesn't keep it."""
+        with patch.dict(os.environ, {"JOB_ID_FILE": "worker"}):
+            apply_leader_environment({"JOB_ID_FILE": "leader"}, {"JOB_ID"})
+            self.assertEqual(os.environ["JOB_ID_FILE"], "leader")
