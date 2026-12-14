@@ -46,19 +46,24 @@ def resource_request(
     return command[command.index("-l") + 1] if "-l" in command else None
 
 
-@pytest.mark.parametrize(
-    "version,walltime,expected",
-    [
-        ("pro", 3725, "select=1:mem=1048576K,walltime=1:02:05"),
-        ("pro", 0, "select=1:mem=1048576K"),
-        ("oss", 90000, "mem=1048576K,walltime=25:00:00"),
-        ("oss", 0, "mem=1048576K"),
-    ],
-)
-def test_walltime_is_requested_when_set(
-    monkeypatch: pytest.MonkeyPatch, version: str, walltime: int, expected: str
+def test_pbs_pro_walltime_is_requested_when_set(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert resource_request(monkeypatch, version, walltime) == expected
+    assert (
+        resource_request(monkeypatch, "pro", 3725)
+        == "select=1:mem=1048576K,walltime=1:02:05"
+    )
+    assert resource_request(monkeypatch, "pro", 0) == "select=1:mem=1048576K"
+
+
+def test_torque_walltime_is_requested_when_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert (
+        resource_request(monkeypatch, "oss", 90000)
+        == "mem=1048576K,walltime=25:00:00"
+    )
+    assert resource_request(monkeypatch, "oss", 0) == "mem=1048576K"
 
 
 def test_walltime_in_torque_reqs_is_refused_for_a_job_with_one(
