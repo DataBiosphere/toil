@@ -50,6 +50,7 @@ from toil.job import (
     DebugStoppingPointReached,
     Job,
     JobDescription,
+    Promise,
 )
 from toil.jobStores.abstractJobStore import AbstractJobStore, NoSuchJobStoreException
 from toil.lib.io import make_public_dir, path_union, ensure_dir_exists
@@ -507,6 +508,10 @@ def workerScript(
 
     job = None
     try:
+
+        # A worker run in the leader's process must not delete the files of
+        # promises that were resolved before this job.
+        Promise.filesToDelete.clear()
 
         # Put a message at the top of the log, just to make sure it's working.
         logger.info("---TOIL WORKER OUTPUT LOG---")

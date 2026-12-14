@@ -23,6 +23,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import uuid
 from abc import ABCMeta, abstractmethod
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -51,7 +52,7 @@ from toil.batchSystems.registry import (
 )
 from toil.batchSystems.singleMachine import SingleMachineBatchSystem
 from toil.common import Config, Toil
-from toil.job import Job, JobDescription, Requirer, ServiceHostJob
+from toil.job import Job, JobDescription, Promise, Requirer, ServiceHostJob
 from toil.lib.misc import StrPath
 from toil.lib.plugins import remove_plugin
 from toil.lib.retry import retry_flaky_test
@@ -580,7 +581,8 @@ class AbstractBatchSystemJobTest:
         A job run in the leader's own process must have the same process
         hostfile.
         """
-        self._check_process_hostfile(tmp_path, debug_worker=True)
+        with patch.object(Promise, "filesToDelete", {str(uuid.uuid4())}):
+            self._check_process_hostfile(tmp_path, debug_worker=True)
 
     def _check_process_hostfile(self, tmp_path: Path, debug_worker: bool) -> None:
         options = self.getOptions(tmp_path)
