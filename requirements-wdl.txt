@@ -1,3 +1,3 @@
-#miniwdl==1.15.0
+#miniwdl==1.16.0
 miniwdl @ git+https://github.com/chanzuckerberg/miniwdl.git@b95e156b42bef28e8d7c5dd974f6abd5ca3d9f89
 wdlparse==0.1.0
