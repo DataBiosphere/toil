@@ -78,6 +78,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+P = ParamSpec("P")
+
 
 class JobPromiseConstraintError(RuntimeError):
     """
@@ -2595,7 +2597,6 @@ class Job:
     # Deferred function system
     ####################################################
 
-    P = ParamSpec("P")
     def defer(self, function: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> None:
         """
         Register a deferred function, i.e. a callable that will be invoked after the current
