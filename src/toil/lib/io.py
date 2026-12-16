@@ -8,7 +8,6 @@ import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from io import BytesIO
 from typing import IO, Any, Protocol
 
 from toil.lib.directory import TOIL_DIR_URI_SCHEME, get_directory_item
@@ -279,7 +278,7 @@ def atomic_copy(src_path: str, dest_path: str, executable: bool | None = None) -
 
 
 def atomic_copyobj(
-    src_fh: BytesIO, dest_path: str, length: int = 16384, executable: bool = False
+    src_fh: IO[bytes], dest_path: str, length: int = 16384, executable: bool = False
 ) -> None:
     """Copy an open file using posix atomic creations semantics."""
     with AtomicFileCreate(dest_path) as dest_path_tmp:

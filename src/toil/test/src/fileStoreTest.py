@@ -396,6 +396,8 @@ class hidden:
                                     symlink=symlink,
                                 )
                                 toil.start(A)
+                            with open(file_path) as f:
+                                assert f.read() == "Hello", "File was modified"
 
         @staticmethod
         def _testImportReadFileCompatibility(
@@ -407,6 +409,13 @@ class hidden:
             currentPermissions = os.stat(dstFile).st_mode & stat.S_IXUSR
 
             assert initialPermissions == currentPermissions
+
+            if mutable:
+                # A mutable read must be a copy, not a link to another file
+                assert not os.path.islink(dstFile)
+                assert os.stat(dstFile).st_nlink == 1
+                with open(dstFile, 'a') as f:
+                    f.write('MODIFIED\n')
 
         def testReadWriteFileStreamTextMode(self):
             """
