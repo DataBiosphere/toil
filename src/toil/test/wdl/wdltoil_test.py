@@ -583,6 +583,81 @@ class TestWDL:
                 ), f"{task} was not scheduled with memory {memory} and cores {cores}"
 
     @needs_docker
+    def test_hint_overrides(self, tmp_path: Path) -> None:
+        """
+        Test that hints set in the input JSON are used to schedule tasks.
+        """
+        with get_data("test/wdl/testfiles/hint_overrides.wdl") as wdl:
+            inputs = json.dumps(
+                {
+                    "hint_overrides.with_hints.hints.max_cpu": 2,
+                    "hint_overrides.with_hints.hints.max_memory": "3 GiB",
+                }
+            )
+            process = subprocess.run(
+                self.base_command
+                + [str(wdl), inputs, "-o", str(tmp_path), "--retryCount=0"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            assert re.search(
+                r"Issued job 'WDLTaskJob' hint_overrides\.with_hints\.command "
+                r".* memory: 3\.0 Gi, cores: 2\.0,",
+                process.stderr,
+            ), "with_hints was not scheduled with the overridden hints"
+
+    def test_bad_hint_override(self, tmp_path: Path) -> None:
+        """
+        Test that a hint override that can't be applied fails before running.
+        """
+        with get_data("test/wdl/testfiles/hint_overrides.wdl") as wdl:
+            inputs = json.dumps({"hint_overrides.with_hints.hints.inputs": {}})
+            process = subprocess.run(
+                self.base_command
+                + [str(wdl), inputs, "-o", str(tmp_path), "--retryCount=0"],
+                capture_output=True,
+                text=True,
+            )
+
+            assert process.returncode != 0
+            assert "unsupported hint override 'inputs'" in process.stderr
+            assert "Issued job 'WDLTaskJob'" not in process.stderr
+
+    @needs_docker
+    def test_hint_override_cache_hit(self, tmp_path: Path) -> None:
+        """
+        Test that changing only a hint override still uses the call cache.
+        """
+        with get_data("test/wdl/testfiles/hint_overrides.wdl") as wdl:
+            cachedir = tmp_path / "cache"
+            cachedir.mkdir()
+            caching_env = dict(os.environ)
+            caching_env["MINIWDL__CALL_CACHE__GET"] = "true"
+            caching_env["MINIWDL__CALL_CACHE__PUT"] = "true"
+            caching_env["MINIWDL__CALL_CACHE__DIR"] = str(cachedir)
+
+            results = []
+            for run, max_cpu in [("out1", 1), ("out2", 2)]:
+                result_json = subprocess.check_output(
+                    self.base_command
+                    + [
+                        str(wdl),
+                        json.dumps(
+                            {"hint_overrides.with_hints.hints.max_cpu": max_cpu}
+                        ),
+                        "-o",
+                        str(tmp_path / run),
+                        "--retryCount=0",
+                    ],
+                    env=caching_env,
+                )
+                results.append(json.loads(result_json)["hint_overrides.out"])
+
+            assert results[0] == results[1]
+
+    @needs_docker
     def test_gather(self, tmp_path: Path) -> None:
         """
         Test files with the same name from different scatter tasks.
