@@ -157,6 +157,16 @@ def nextChainable(
             "Preemptibility is different for the next job, returning to the leader"
         )
         return None
+    if successor.accelerators != predecessor.accelerators:
+        # A chained job runs in its predecessor's allocation, so if the
+        # accelerator requirements differ it would run without accelerators it
+        # needs, or hold accelerators it does not use.
+        logger.debug(
+            "The next job needs accelerators %s but this job has %s, so finishing",
+            successor.accelerators,
+            predecessor.accelerators,
+        )
+        return None
     if successor.predecessorNumber > 1:
         logger.debug(
             "The next job has multiple predecessors; we must return to the leader."
@@ -868,8 +878,8 @@ def workerScript(
     # interpret seek offsets in characters for us). TODO: We may get invalid or
     # just different Unicode by breaking up a character at the boundary!
     if jobAttemptFailed and redirect_output_to_log_file:
-        jobDesc.logJobStoreFileID = logJobStoreFileID = job_store.getEmptyFileStoreID(
-            jobDesc.jobStoreID, cleanup=True
+        jobDesc.logJobStoreFileID = logJobStoreFileID = job_store.get_empty_file_store_id(
+            str(jobDesc.jobStoreID), cleanup=True
         )
         with job_store.update_file_stream(logJobStoreFileID) as w:
             with open(tempWorkerLogPath, "rb") as f:

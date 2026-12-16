@@ -354,7 +354,7 @@ class hidden:
                 with Toil(self.options()) as toil:
                     initialPermissions, fileID = toil.start(export_file_job)
                     dstFile = os.path.join(self._createTempDir(), str(uuid4()))
-                    toil.exportFile(fileID, "file://" + dstFile)
+                    toil.export_file(fileID, "file://" + dstFile)
                     currentPermissions = os.stat(dstFile).st_mode & stat.S_IXUSR
 
                     assert (
