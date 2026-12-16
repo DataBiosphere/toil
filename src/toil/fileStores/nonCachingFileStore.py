@@ -28,7 +28,7 @@ from toil.fileStores.abstractFileStore import AbstractFileStore
 from toil.job import Job, JobDescription
 from toil.jobStores.abstractJobStore import AbstractJobStore
 from toil.lib.compatibility import deprecated
-from toil.lib.io import make_public_dir, robust_rmtree
+from toil.lib.io import atomic_copyobj, make_public_dir, robust_rmtree
 from toil.lib.retry import ErrorCondition, retry
 from toil.lib.threading import (
     get_process_name,
@@ -149,7 +149,18 @@ class NonCachingFileStore(AbstractFileStore):
         else:
             localFilePath = self.getLocalTempFileName()
 
-        self.jobStore.read_file(fileStoreID, localFilePath, symlink=symlink)
+        if mutable:
+            # Create a modifiable copy of the file
+            with self.jobStore.read_file_stream(fileStoreID) as inStream:
+                atomic_copyobj(
+                    inStream,
+                    localFilePath,
+                    executable=getattr(fileStoreID, "executable", False),
+                )
+        else:
+            # read_file already handles execute bit
+            self.jobStore.read_file(fileStoreID, localFilePath, symlink=symlink)
+
         self.localFileMap[fileStoreID].append(localFilePath)
         self.logAccess(fileStoreID, localFilePath)
         return localFilePath
