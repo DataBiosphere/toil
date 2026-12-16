@@ -17,8 +17,10 @@ import WDL.Error
 import WDL.Expr
 from pytest_httpserver import HTTPServer
 
+from toil import physicalMemory
 from toil.common import Config
 from toil.fileStores import FileID
+from toil.lib.threading import cpu_count
 from toil.test import (
     get_data,
     needs_docker,
@@ -1765,11 +1767,15 @@ class TestWDLToilHints(unittest.TestCase):
 
         with self.subTest(msg="max_cpu is capped at maxCores"):
             config = Config()
-            config.maxCores = 8
+            config.maxCores = 1
             reqs = self.get_requirements(
                 hints={"max_cpu": WDL.Value.Int(64)}, config=config
             )
-            assert reqs.cores == 8.0
+            assert reqs.cores == 1.0
+
+        with self.subTest(msg="max_cpu is capped at the cores on a single machine"):
+            reqs = self.get_requirements(hints={"max_cpu": WDL.Value.Int(1000000)})
+            assert reqs.cores == cpu_count()
 
         for value in [WDL.Value.String("lots"), WDL.Value.Int(0), WDL.Value.Int(-2)]:
             with self.subTest(msg=f"max_cpu of {value} is ignored"):
@@ -1802,6 +1808,12 @@ class TestWDLToilHints(unittest.TestCase):
                 hints={"max_memory": WDL.Value.String("3 GiB")}, config=config
             )
             assert reqs.memory == 1024**3
+
+        with self.subTest(msg="max_memory is capped at the memory on a single machine"):
+            reqs = self.get_requirements(
+                hints={"max_memory": WDL.Value.String("1000000 GiB")}
+            )
+            assert reqs.memory == physicalMemory()
 
         for value in ["lots", "", "-1 GiB"]:
             with self.subTest(msg=f"max_memory of {value!r} is ignored"):

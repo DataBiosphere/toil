@@ -76,6 +76,7 @@ from WDL.runtime.error import DownloadFailed
 from WDL.runtime.task_container import TaskContainer
 from WDL.Tree import ReadSourceResult
 
+from toil import physicalMemory
 from toil.batchSystems.abstractBatchSystem import InsufficientSystemResources
 from toil.common import (
     Toil,
@@ -136,7 +137,7 @@ from toil.lib.memoize import memoize
 from toil.lib.misc import get_user_name
 from toil.lib.resources import ResourceMonitor
 from toil.statsAndLogging import set_logging_from_options
-from toil.lib.threading import global_mutex
+from toil.lib.threading import cpu_count, global_mutex
 from toil.lib.trs import resolve_workflow
 from toil.lib.url import URLAccess
 from toil.provisioners.clusterScaler import JobTooBigError
@@ -3644,6 +3645,13 @@ def compute_requirements(
     """
     reqs = ToilRequirements()
 
+    # Hints can't ask for more than these.
+    cores_limit: float = config.maxCores
+    memory_limit: int = config.maxMemory
+    if config.batchSystem == "single_machine":
+        cores_limit = min(cores_limit, cpu_count())
+        memory_limit = min(memory_limit, physicalMemory())
+
     if runtime_bindings.has_binding("cpu"):
         cpu_spec: int = runtime_bindings.resolve("cpu").value
         reqs.cores = float(cpu_spec)
@@ -3656,14 +3664,12 @@ def compute_requirements(
             and max_cpu.value > 0
         ):
             reqs.cores = float(
-                min(float(max_cpu.value), config.maxCores)
+                min(float(max_cpu.value), cores_limit)
             )
         else:
             logger.warning(
                 "Ignoring max_cpu hint %s for task %s", max_cpu, task.name
             )
-
-    # TODO: Single machine batch system knows how many cores are really available but never tells the config
 
     if runtime_bindings.has_binding("memory"):
         # Get the memory requirement and convert to bytes
@@ -3684,7 +3690,7 @@ def compute_requirements(
             except (ValueError, RuntimeError):
                 pass
         if max_memory_bytes is not None and max_memory_bytes > 0:
-            reqs.memory = min(max_memory_bytes, config.maxMemory)
+            reqs.memory = min(max_memory_bytes, memory_limit)
         else:
             logger.warning(
                 "Ignoring max_memory hint %s for task %s",
