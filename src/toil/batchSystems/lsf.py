@@ -440,6 +440,10 @@ class LSFBatchSystem(AbstractGridEngineBatchSystem):
                 )
 
     @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        return {"LSB_.*"}
+
+    @classmethod
     def getWaitDuration(cls) -> float:
         """We give LSF a second to catch its breath (in seconds)"""
         return 60

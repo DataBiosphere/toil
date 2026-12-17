@@ -288,6 +288,17 @@ class AbstractBatchSystem(ABC):
         raise NotImplementedError()
 
     @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        """
+        Get the environment variables this batch system reserves for itself.
+
+        A worker keeps its own values of these instead of taking the leader's.
+
+        :return: Regular expressions, each matching whole variable names.
+        """
+        return set()
+
+    @classmethod
     def add_options(cls, parser: ArgumentParser | _ArgumentGroup) -> None:
         """
         If this batch system provides any command line options, add them to the given parser.

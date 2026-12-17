@@ -37,6 +37,7 @@ from configargparse import ArgParser
 
 from toil import logProcessContext, options
 from toil.common import Config, Toil, safeUnpickleFromStream
+from toil.batchSystems.registry import get_batch_system
 from toil.cwl.utils import (
     CWL_UNSUPPORTED_REQUIREMENT_EXCEPTION,
     CWL_UNSUPPORTED_REQUIREMENT_EXIT_CODE,
@@ -68,6 +69,25 @@ WALLTIME_EXIT_CODE = 77
 # Batch systems that can signal before timeout should be set up to send this.
 # Should be a signal that shouldn't arrive for other reasons.
 WALLTIME_SIGNAL = signal.SIGUSR2
+
+# Environment variables that describe the host or login session of a process.
+HOST_OR_SESSION_VARIABLES = {
+    "TMPDIR",
+    "TMP",
+    "HOSTNAME",
+    "HOSTTYPE",
+    "HOME",
+    "LOGNAME",
+    "USER",
+    "DISPLAY",
+    "JAVA_HOME",
+    "XDG_SESSION_TYPE",
+    "XDG_SESSION_CLASS",
+    "XDG_SESSION_ID",
+    "XDG_RUNTIME_DIR",
+    "XDG_DATA_DIRS",
+    "DBUS_SESSION_BUS_ADDRESS",
+}
 
 # When a walltime signal arrives, we set this.
 _walltime_expired = False
@@ -291,6 +311,29 @@ def unstick_worker(interval: float = 120, timeout: float = 120) -> None:
         time.sleep(interval)
 
 
+def apply_leader_environment(
+    leader_environment: dict[str, str],
+    batch_system_variables: set[str] | None = None,
+) -> None:
+    """
+    Update this process's environment with the appropriate aspects of the leader's environment.
+
+    :param batch_system_variables: Set of regular expressions matching the full
+        names of variables reserved for the batch system.
+    """
+    patterns = batch_system_variables or set()
+    for name, value in leader_environment.items():
+        if name == "PATH":
+            # Sometimes e.g. leader may not include /bin, but the Toil
+            # appliance needs it. Use the provided PATH and then the local
+            # system's PATH if any.
+            os.environ[name] = path_union(value, os.environ.get(name))
+        elif name not in HOST_OR_SESSION_VARIABLES and not any(
+            re.fullmatch(pattern, name) for pattern in patterns
+        ):
+            os.environ[name] = value
+
+
 def workerScript(
     job_store: AbstractJobStore,
     config: Config,
@@ -383,32 +426,10 @@ def workerScript(
     # First load the environment for the job.
     with job_store.read_shared_file_stream("environment.pickle") as fileHandle:
         environment = safeUnpickleFromStream(fileHandle)
-    env_reject = {
-        "TMPDIR",
-        "TMP",
-        "HOSTNAME",
-        "HOSTTYPE",
-        "HOME",
-        "LOGNAME",
-        "USER",
-        "DISPLAY",
-        "JAVA_HOME",
-        "XDG_SESSION_TYPE",
-        "XDG_SESSION_CLASS",
-        "XDG_SESSION_ID",
-        "XDG_RUNTIME_DIR",
-        "XDG_DATA_DIRS",
-        "DBUS_SESSION_BUS_ADDRESS",
-    }
-    for k, v in environment.items():
-        if k == "PATH":
-            # Handle path specially. Sometimes e.g. leader may not include
-            # /bin, but the Toil appliance needs it.
-
-            # Use the provided PATH and then the local system's PATH if any
-            os.environ[k] = path_union(v, os.environ.get(k))
-        elif k not in env_reject:
-            os.environ[k] = v
+    batch_system = get_batch_system(config.batchSystem)
+    apply_leader_environment(
+        environment, batch_system.get_reserved_environment_variables()
+    )
     # sys.path is used by __import__ to find modules
     if "PYTHONPATH" in environment:
         for e in environment["PYTHONPATH"].split(":"):
