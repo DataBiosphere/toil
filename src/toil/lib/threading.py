@@ -84,6 +84,11 @@ def ensure_filesystem_lockable(
             raise RuntimeError(
                 f"Polling filesystem type at {path} took more than {timeout} seconds; is your filesystem working?"
             ) from e
+        except FileNotFoundError as e:
+            logger.warning(
+                "Could not determine filesystem type at %s because of: %s", path, e
+            )
+            return
         except subprocess.CalledProcessError as e:
             # Stat didn't work. Maybe we don't have the right version of stat installed?
             logger.warning(
