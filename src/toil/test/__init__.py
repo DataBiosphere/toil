@@ -42,7 +42,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import pytest
-from typing_extensions import Self
+from typing import Self
 
 from toil import ApplianceImageNotFound, applianceSelf
 from toil.lib.accelerators import (

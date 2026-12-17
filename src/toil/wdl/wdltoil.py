@@ -52,11 +52,7 @@ from typing import (
 
 from toil.jobStores.utils import generate_default_job_store
 
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired
-else:
-    # NotRequired is recommended for TypedDicts over Optional but was introduced in Python 3.11
-    from typing import NotRequired
+from typing import NotRequired
 
 from functools import partial
 from urllib.error import HTTPError
@@ -191,62 +187,6 @@ def is_inode(value: WDL.Value.Base) -> TypeGuard[WDLINode]:
 # we use for CWL. CWL brings along the file basename in its file and directory
 # types, but WDL inode types don't. So we need to make sure we stash that
 # somewhere in the URI.
-
-
-# We want to use hashlib.file_digest to avoid a 3-line hashing loop like
-# MiniWDL has. But it is only in 3.11+
-#
-# So we need to have a function that is either it or a fallback with the
-# hashing loop.
-#
-# So we need to be able to articulate the type of that function for MyPy, to
-# avoid needing to write a function with the *exact* signature of the import
-# (and not e.g. one that needs slightly different methods of its fileobjs or is
-# missing some kwarg features).
-#
-# So we need to define some protocols.
-#
-# TODO: Move this into lib somewhere?
-# TODO: Give up and license the 3 line loop MiniWDL has?
-class ReadableFileObj(Protocol):
-    """
-    Protocol that is more specific than what file_digest takes as an argument.
-    Also guarantees a read() method.
-
-    Would extend the protocol from Typeshed for hashlib but those are only
-    declared for 3.11+.
-    """
-
-    def readinto(self, buf: bytearray, /) -> int: ...
-    def readable(self) -> bool: ...
-    def read(self, number: int) -> bytes: ...
-
-
-class FileDigester(Protocol):
-    """
-    Protocol for the features we need from hashlib.file_digest.
-    """
-
-    # We need __ prefixes here or the name of the argument becomes part of the required interface.
-    def __call__(self, __f: ReadableFileObj, __alg_name: str) -> hashlib._Hash: ...
-
-
-if sys.version_info >= (3, 11):
-    from hashlib import file_digest as file_digest_impl
-
-    file_digest: FileDigester = file_digest_impl
-else:  # Polyfill file_digest from 3.11+
-
-    def file_digest_fallback_impl(f: ReadableFileObj, alg_name: str) -> hashlib._Hash:
-        BUFFER_SIZE = 1024 * 1024
-        hasher = hashlib.new(alg_name)
-        buffer = f.read(BUFFER_SIZE)
-        while buffer:
-            hasher.update(buffer)
-            buffer = f.read(BUFFER_SIZE)
-        return hasher
-
-    file_digest = file_digest_fallback_impl
 
 
 class WDLContext(TypedDict):
@@ -2402,7 +2342,7 @@ class ToilWDLStdLibWorkflow(ToilWDLStdLibBase):
             # have internal caches to lean on.
             devirtualized_filename = self._devirtualize_filename(virtualized_file.value)
             # Hash the file to hex
-            hex_digest = file_digest(
+            hex_digest = hashlib.file_digest(
                 open(devirtualized_filename, "rb"), "sha256"
             ).hexdigest()
             file_input_bindings = WDL.Env.Bindings(

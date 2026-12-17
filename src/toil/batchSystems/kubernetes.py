@@ -27,7 +27,6 @@ import logging
 import math
 import os
 import string
-import sys
 import tempfile
 import time
 import uuid
@@ -38,6 +37,7 @@ from threading import Condition, Event, RLock, Thread
 from typing import (
     Any,
     Literal,
+    NotRequired,
     ParamSpec,
     TypeVar,
     Union,
@@ -48,11 +48,6 @@ from typing import (
 
 from toil.lib.conversions import opt_strtobool
 from toil.lib.throttle import LocalThrottle
-
-if sys.version_info < (3, 11):
-    from typing_extensions import NotRequired
-else:
-    from typing import NotRequired
 
 import json
 from typing import Protocol, TypedDict, runtime_checkable

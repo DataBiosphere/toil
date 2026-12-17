@@ -13,7 +13,7 @@ This document describes how to prepare for and install Toil.
 Installing System-Level Dependencies
 ------------------------------------
 
-Toil by itself only needs Python 3.8 or newer.
+Toil by itself only needs Python 3.11 or newer.
 
 However, to run CWL and WDL workflows, you need a container engine for running containers. Toil is able to use either `Singularity`_ or `Docker`_. So make sure to install one of those first and configure your system so that `your user has permission to run containers`_.
 
@@ -75,7 +75,7 @@ Some optional features, called *extras*, are not included in the basic
 installation of Toil. To install Toil with all its bells and whistles, first
 install any necessary headers and libraries (`python-dev`_, `libffi-dev`_). Then run ::
 
-    $ pip install toil[aws,google,mesos,encryption,cwl,wdl,kubernetes,server]
+    $ pip install toil[aws,google,encryption,cwl,wdl,kubernetes,server]
 
 or ::
 
@@ -97,28 +97,12 @@ Here's what each extra provides:
 | ``google``     | Experimental. Stores workflow state in `Google Cloud       |
 |                | Storage`_.                                                 |
 +----------------+------------------------------------------------------------+
-| ``mesos``      | Provides support for running Toil on an `Apache Mesos`_    |
-|                | cluster. Note that running Toil on other batch systems     |
-|                | does not require an extra. The ``mesos`` extra requires    |
-|                | the following native dependencies:                         |
-|                |                                                            |
-|                | * `Apache Mesos`_ (Tested with Mesos v1.0.0)               |
-|                | * :ref:`Python headers and static libraries <python-dev>`  |
-|                |                                                            |
-|                | .. important::                                             |
-|                |    If launching toil remotely on a mesos instance,         |
-|                |    to install Toil with the ``mesos`` extra in a           |
-|                |    virtualenv, be sure to create that virtualenv with the  |
-|                |    ``--system-site-packages`` flag (only use remotely!)::  |
-|                |                                                            |
-|                |       $ virtualenv ~/venv --system-site-packages           |
-|                |                                                            |
-|                |    Otherwise, you'll see something like this:              |
-|                |                                                            |
-|                |    .. code-block:: python                                  |
-|                |                                                            |
-|                |        ImportError: No module named mesos.native           |
-|                |                                                            |
+| ``mesos``      | This used to (and one day again will) provide support for  |
+|                | running Toil on an `Apache Mesos`_ or `ClusterD`_ cluster. |
+|                | Right now it does nothing. Mesos support is available      |
+|                | preinstalled in Toil-managed clusters. If you need to use  |
+|                | your own Mesos cluster, see :ref:`Mesos dependencies       |
+|                | <mesosDeps>`.                                              |
 +----------------+------------------------------------------------------------+
 | ``htcondor``   | Support for the htcondor batch system.  This currently is  |
 |                | a linux only extra.                                        |
@@ -149,7 +133,7 @@ Some extras can't install without additional dependencies. If you need any of th
 .. _python-dev:
 .. topic:: Python headers and static libraries
 
-   Needed for the ``mesos``, ``aws``, ``google``, and ``encryption`` extras.
+   Needed for the ``aws``, ``google``, and ``encryption`` extras.
 
    On Ubuntu::
 
@@ -174,9 +158,28 @@ Some extras can't install without additional dependencies. If you need any of th
 
    Or see `Cryptography`_ for other systems.
 
+.. _mesosDeps:
+.. topic:: Mesos dependencies
+
+   `Apache Mesos`_ was Toil's original solution to running in the cloud, but the
+   ASF discontinued it after `Kubernetes`_ became wildly popular instead. The
+   Mesos codebase lives on in the form of `ClusterD`_, managed by Aventer, but the
+   supporting Python packages have not been maintained and don't work on current
+   Python as they exist in PyPI.
+
+   The practical upshot of this is that installing ``toil[mesos]`` doesn't get you
+   working Mesos support, and you need to also manually install additional
+   dependencies::
+
+      $ pip install 'pymesos==0.3.15' 'http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3'
+
+   This allows the ``pymesos`` PyPI package to still work on current Python, by
+   using a patched version of the ``http-parser`` package.
 
 .. _AWS: https://aws.amazon.com/
-.. _Apache Mesos: https://mesos.apache.org/gettingstarted/
+.. _Apache Mesos: https://mesos.apache.org/
+.. _ClusterD: https://www.clusterd.de/
+.. _http-parser: https://github.com/adamnovak/http-parser
 .. _Google Cloud Storage: https://cloud.google.com/storage/
 .. _Workflow Description Language: https://software.broadinstitute.org/wdl/
 .. _Workflow Execution Service: https://ga4gh.github.io/workflow-execution-service-schemas/docs/

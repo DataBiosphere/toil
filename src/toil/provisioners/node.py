@@ -79,7 +79,7 @@ class Node:
                 self.launchTime = datetime.datetime.fromisoformat(launchTime)
         if self.launchTime.tzinfo is None:
             # Read naive datatimes as in UTC
-            self.launchTime = self.launchTime.replace(tzinfo=datetime.timezone.utc)
+            self.launchTime = self.launchTime.replace(tzinfo=datetime.UTC)
         self.nodeType = nodeType
         self.preemptible = preemptible
         self.tags = tags
@@ -129,7 +129,7 @@ class Node:
         True
 
         """
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
         delta = now - self.launchTime
         return 1 - delta.total_seconds() / 3600.0 % 1.0
 

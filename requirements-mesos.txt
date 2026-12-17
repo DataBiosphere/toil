@@ -1,1 +1,1 @@
-pymesos>=0.3.15,<0.4 ; python_version < '3.11'
+# This space intentionally left blank until we can find/make a Mesos module in PyPI that works on modern Python.
