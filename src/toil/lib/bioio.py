@@ -14,8 +14,8 @@
 import logging
 import subprocess
 
+from toil.lib.io import get_temp_file as get_temp_file
 from toil.statsAndLogging import logger, root_logger, set_logging_from_options
-from toil.test import get_temp_file
 
 
 # used by cactus
@@ -58,6 +58,6 @@ def setLoggingFromOptions(options):
 # TODO: Remove from cactus and then remove from Toil.
 def getTempFile(suffix="", rootDir=None):
     logger.warning(
-        'Deprecated toil method.  Please use "toil.test.get_temp_file()" instead."'
+        'Deprecated toil method.  Please use "toil.lib.io.get_temp_file()" instead."'
     )
     return get_temp_file(suffix, rootDir)
