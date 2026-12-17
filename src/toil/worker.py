@@ -308,7 +308,8 @@ def apply_leader_environment(
     """
     Update this process's environment with the appropriate aspects of the leader's environment.
 
-    :param batch_system_variables: Information on variables reserved for the batch system.
+    :param batch_system_variables: Set of regular expressions matching the full
+        names of variables reserved for the batch system.
     """
     patterns = batch_system_variables or set()
     for name, value in leader_environment.items():
