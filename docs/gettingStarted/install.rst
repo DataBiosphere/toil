@@ -97,14 +97,12 @@ Here's what each extra provides:
 | ``google``     | Experimental. Stores workflow state in `Google Cloud       |
 |                | Storage`_.                                                 |
 +----------------+------------------------------------------------------------+
-| ``mesos``      | Provides support for running Toil on an `Apache Mesos`_    |
-|                | cluster. Note that running Toil on other batch systems     |
-|                | does not require an extra. The ``mesos`` extra installs    |
-|                | nothing, because the ``http-parser`` package that          |
-|                | ``pymesos`` needs does not build from PyPI on supported    |
-|                | Python versions. Mesos support is included in the Toil     |
-|                | appliance. To add it to your own install, install          |
-|                | ``pymesos==0.3.15`` and the patched `http-parser`_ fork.   |
+| ``mesos``      | This used to (and one day again will) provide support for  |
+|                | running Toil on an `Apache Mesos`_ or `ClusterD`_ cluster. |
+|                | Right now it does nothing. Mesos support is available      |
+|                | preinstalled in Toil-managed clusters. If you need to use  |
+|                | your own Mesos cluster, see :ref:`Mesos dependencies       |
+|                | <mesosDeps>`.                                              |
 +----------------+------------------------------------------------------------+
 | ``htcondor``   | Support for the htcondor batch system.  This currently is  |
 |                | a linux only extra.                                        |
@@ -160,9 +158,27 @@ Some extras can't install without additional dependencies. If you need any of th
 
    Or see `Cryptography`_ for other systems.
 
+.. _mesosDeps:
+.. topic:: Mesos dependencies
+
+   `Apache Mesos`_ was Toil's original solution to running in the cloud, but the
+   ASF discontinued it after `Kubernetes`_ became wildly popular instead. The
+   Mesos codebase lives on in the form of `ClusterD`_, managed by Aventer, but the
+   supporting Python packages have not been maintained and don't work on current
+   Python as they exist in PyPI.
+
+   The practical upshot of this is that installing ``toil[mesos]`` doesn't get you
+   working Mesos support, and you need to also manually install additional
+   dependencies::
+
+      $ pip install 'pymesos==0.3.15' 'http-parser@git+https://github.com/adamnovak/http-parser.git@5a63516597bb4c93a7ba178b1e4bab939da5afb3'
+
+   This allows the ``pymesos`` PyPI package to still work on current Python, by
+   using a patched version of the ``http-parser`` package.
 
 .. _AWS: https://aws.amazon.com/
-.. _Apache Mesos: https://mesos.apache.org/gettingstarted/
+.. _Apache Mesos: https://mesos.apache.org/
+.. _ClusterD: https://www.clusterd.de/
 .. _http-parser: https://github.com/adamnovak/http-parser
 .. _Google Cloud Storage: https://cloud.google.com/storage/
 .. _Workflow Description Language: https://software.broadinstitute.org/wdl/
