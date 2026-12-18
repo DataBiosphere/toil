@@ -28,7 +28,7 @@ autoflake
 isort
 diff_cover
 lxml
-docutils>=0.21,<0.24
+docutils>=0.23.1,<0.24
 pyupgrade
 pytest-xdist
 build
