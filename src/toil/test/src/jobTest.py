@@ -875,6 +875,30 @@ class TestJob:
             assert str(threshold_job.description) in cpu_message
             assert cpu_level == logging.WARNING
 
+    def test_has_child_and_has_follow_on(self) -> None:
+        """
+        Check that hasChild() and hasFollowOn() each report only their own kind of successor.
+        """
+        root = Job()
+        child = root.addChild(Job())
+        follow_on = root.addFollowOn(Job())
+        # The wrapped function never runs; only the graph edge matters.
+        follow_on_fn = root.addFollowOnFn(fn1Test, "A", "unused")
+        unrelated = Job()
+
+        assert root.hasChild(child)
+        assert not root.hasFollowOn(child)
+
+        assert root.hasFollowOn(follow_on)
+        assert not root.hasChild(follow_on)
+
+        assert root.hasFollowOn(follow_on_fn)
+        assert not root.hasChild(follow_on_fn)
+
+        assert not root.hasChild(unrelated)
+        assert not root.hasFollowOn(unrelated)
+
+
 def simpleJobFn(job: ServiceHostJob, value: str) -> None:
     job.fileStore.log_to_leader(value)
 
