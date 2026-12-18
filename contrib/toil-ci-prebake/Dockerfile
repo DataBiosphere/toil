@@ -32,15 +32,15 @@ RUN apt-get -q -y update && \
 RUN sudo add-apt-repository -y ppa:deadsnakes/ppa && \
     sudo apt-get update && \
     sudo apt-get install -y \
-        python3.9 python3.9-dev python3.9-venv python3.9-distutils \
         python3.11 python3.11-dev python3.11-venv python3.11-distutils \
         python3.12 python3.12-dev python3.12-venv \
         python3.13 python3.13-dev python3.13-venv \
-        python3.14 python3.14-dev python3.14-venv
+        python3.14 python3.14-dev python3.14-venv \
+        python3.15 python3.15-dev python3.15-venv
 
 RUN rm -f /usr/bin/python
 RUN ln -s /usr/bin/python3.11 /usr/bin/python
-RUN curl https://bootstrap.pypa.io/get-pip.py -o get-pip.py && python3.9 get-pip.py && python3.11 get-pip.py && python3.12 get-pip.py && python3.13 get-pip.py && python3.14 get-pip.py # for python 3.12, get-pip seems to remove other pip versions, python 3.13 needs get-pip.py or ensure-pip as older versions of pip relies on distutils which is removed in 3.13
-RUN python3.14 -m pip install virtualenv && python3.14 -m pip install virtualenv -U && python3.13 -m pip install virtualenv -U && python3.12 -m pip install virtualenv -U && python3.9 -m pip install virtualenv && python3.11 -m pip install virtualenv # python3.12 needs latest version of virtualenv
+RUN curl https://bootstrap.pypa.io/get-pip.py -o get-pip.py && python3.11 get-pip.py && python3.12 get-pip.py && python3.13 get-pip.py && python3.14 get-pip.py && python3.15 get-pip.py # for python 3.12, get-pip seems to remove other pip versions, python 3.13 needs get-pip.py or ensure-pip as older versions of pip relies on distutils which is removed in 3.13
+RUN python3.15 -m pip install virtualenv -U && python3.14 -m pip install virtualenv -U && python3.13 -m pip install virtualenv -U && python3.12 -m pip install virtualenv -U && python3.11 -m pip install virtualenv # python3.12 needs latest version of virtualenv
 
 LABEL maintainers="anovak@soe.ucsc.edu lblauvel@ucsc.edu"
