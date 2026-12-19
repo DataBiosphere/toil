@@ -42,6 +42,7 @@ class WorkerTests(ToilTest):
             preemptible: bool = True,
             checkpoint: bool = False,
             local: bool | None = None,
+            processes: int | None = None,
             accelerators: list[str] | None = None,
         ):
             """
@@ -58,6 +59,7 @@ class WorkerTests(ToilTest):
                     "cores": cores,
                     "disk": disk,
                     "preemptible": preemptible,
+                    "processes": processes,
                     "accelerators": accelerators or [],
                 },
                 jobName=name,
@@ -128,6 +130,14 @@ class WorkerTests(ToilTest):
             jobDesc2 = createTestJobDesc(1, 2, 3, preemptible=False)
             getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
             self.assertEqual(nextChainable(jobDesc1, self.jobStore, self.config), None)
+
+            for processes1, processes2 in ((None, 4), (4, None), (4, 2)):
+                jobDesc1 = createTestJobDesc(1, 2, 3, processes=processes1)
+                jobDesc2 = createTestJobDesc(1, 2, 3, processes=processes2)
+                getattr(jobDesc1, successorType)(jobDesc2.jobStoreID)
+                self.assertEqual(
+                    nextChainable(jobDesc1, self.jobStore, self.config), None
+                )
 
             # Any difference in accelerators should be disallowed: the
             # successor would lack ones it needs or hold ones it does not use.

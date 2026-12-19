@@ -36,6 +36,8 @@ from typing import Any
 from configargparse import ArgParser
 
 from toil import logProcessContext, options
+from toil.batchSystems.allocation import PROCESS_HOSTFILE, write_process_hostfile
+from toil.batchSystems.registry import get_batch_system
 from toil.common import Config, Toil, safeUnpickleFromStream
 from toil.cwl.utils import (
     CWL_UNSUPPORTED_REQUIREMENT_EXCEPTION,
@@ -48,6 +50,7 @@ from toil.job import (
     DebugStoppingPointReached,
     Job,
     JobDescription,
+    Promise,
 )
 from toil.jobStores.abstractJobStore import AbstractJobStore, NoSuchJobStoreException
 from toil.lib.io import make_public_dir, path_union, ensure_dir_exists
@@ -151,6 +154,11 @@ def nextChainable(
         return None
     if successor.disk > predecessor.disk:
         logger.debug("We need more disk for the next job, so finishing")
+        return None
+    if successor.processes != predecessor.processes:
+        logger.debug(
+            "The next job starts a different number of processes, returning to the leader"
+        )
         return None
     if successor.preemptible != predecessor.preemptible:
         logger.debug(
@@ -501,6 +509,10 @@ def workerScript(
     job = None
     try:
 
+        # A worker run in the leader's process must not delete the files of
+        # promises that were resolved before this job.
+        Promise.filesToDelete.clear()
+
         # Put a message at the top of the log, just to make sure it's working.
         logger.info("---TOIL WORKER OUTPUT LOG---")
         sys.stdout.flush()
@@ -518,6 +530,12 @@ def workerScript(
 
         jobDesc = job_store.load_job(job_store_id)
         logger.debug("Parsed job description")
+
+        if jobDesc.processes > 1 and PROCESS_HOSTFILE not in os.environ:
+            os.environ[PROCESS_HOSTFILE] = write_process_hostfile(
+                get_batch_system(config.batchSystem).process_hosts(jobDesc.processes),
+                local_worker_temp_dir,
+            )
 
         ##########################################
         # Cleanup from any earlier invocation of the job
@@ -922,6 +940,11 @@ def workerScript(
     # We report even if the job attempt failed.
     # TODO: Will that upset analysis of the stats?
     job_store.write_logs(json.dumps(statsDict, ensure_ascii=True))
+
+    if os.path.dirname(os.environ.get(PROCESS_HOSTFILE, "")) == local_worker_temp_dir:
+        # A worker run in the leader's process must not leave the hostfile it
+        # wrote to the next one.
+        del os.environ[PROCESS_HOSTFILE]
 
     # Remove the temp dir
     cleanUp = config.cleanWorkDir
