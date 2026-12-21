@@ -1,2 +1,2 @@
-cwltool[deps]==3.3.20261106131234
+cwltool[deps]==3.3.20261216133330
 networkx!=2.8.1,<4
