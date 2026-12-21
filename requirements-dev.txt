@@ -9,7 +9,7 @@ sphinx>=9.0.4,<10
 sphinx-autoapi>=3.8.1,<4
 sphinx-autodoc-typehints>=3.6.1,<4
 sphinxcontrib-autoprogram==0.1.9
-mypy==2.4.1
+mypy==2.5.0
 cwltest>=2.7.20260814150058
 types-aws-xray-sdk
 types-boto<2.49.18.20241020
