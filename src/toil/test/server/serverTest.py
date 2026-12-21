@@ -21,8 +21,10 @@ import unittest
 import uuid
 import zipfile
 from abc import abstractmethod
+from collections.abc import Iterator
 from io import BytesIO
 from typing import TYPE_CHECKING, Optional
+from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
 from toil.options.common import parseBool
@@ -534,6 +536,81 @@ class ToilWESServerBenchTest(AbstractToilWESServerTest):
         self.assertIn("default_workflow_engine_parameters", service_info)
         self.assertIn("system_state_counts", service_info)
         self.assertIn("tags", service_info)
+
+    def test_list_runs(self) -> None:
+        """Test the GET /runs endpoint, with and without paging."""
+        from toil.server.wes.toil_backend import ToilBackend
+
+        def fake_get_runs(backend: ToilBackend) -> Iterator[tuple[str, str]]:
+            yield from [
+                ("run-b", "RUNNING"),
+                ("run-c", "QUEUED"),
+                ("run-a", "COMPLETE"),
+            ]
+
+        with patch.object(ToilBackend, "get_runs", fake_get_runs):
+            with self.app.test_client() as client:
+                rv = client.get("/ga4gh/wes/v1/runs")
+                self.assertEqual(rv.status_code, 200)
+                self.assertEqual(
+                    rv.json(),
+                    {
+                        "runs": [
+                            {"run_id": "run-a", "state": "COMPLETE"},
+                            {"run_id": "run-b", "state": "RUNNING"},
+                            {"run_id": "run-c", "state": "QUEUED"},
+                        ],
+                        "next_page_token": "",
+                    },
+                )
+
+                rv = client.get("/ga4gh/wes/v1/runs", params={"page_size": 2})
+                self.assertEqual(rv.status_code, 200)
+                page = rv.json()
+                self.assertEqual(
+                    [run["run_id"] for run in page["runs"]], ["run-a", "run-b"]
+                )
+                self.assertNotEqual(page["next_page_token"], "")
+
+                rv = client.get(
+                    "/ga4gh/wes/v1/runs",
+                    params={"page_size": 2, "page_token": page["next_page_token"]},
+                )
+                self.assertEqual(rv.status_code, 200)
+                page = rv.json()
+                self.assertEqual([run["run_id"] for run in page["runs"]], ["run-c"])
+                self.assertEqual(page["next_page_token"], "")
+
+                rv = client.get("/ga4gh/wes/v1/runs", params={"page_token": "bad"})
+                self.assertEqual(rv.status_code, 400)
+
+
+@needs_server
+class TaskRunnerTest(ToilTest):
+    """
+    Tests for the Celery task runner that don't need a Celery broker.
+    """
+
+    def test_task_state(self) -> None:
+        """Make sure the task runner can ask Celery about the state of a task."""
+        import celery.result
+        import celery.states
+
+        from toil.server.wes.tasks import TaskRunner
+
+        for status, ok, live in [
+            (celery.states.PENDING, True, True),
+            (celery.states.STARTED, True, True),
+            (celery.states.SUCCESS, True, False),
+            (celery.states.FAILURE, False, False),
+            (celery.states.REVOKED, True, False),
+        ]:
+            with patch.object(
+                celery.result, "AsyncResult", return_value=Mock(status=status)
+            ) as async_result:
+                self.assertEqual(TaskRunner.is_ok("task-1"), ok)
+                self.assertEqual(TaskRunner.is_live("task-1"), live)
+                async_result.assert_called_with("task-1")
 
 
 @needs_cwl
