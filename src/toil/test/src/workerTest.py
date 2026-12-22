@@ -12,12 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
+from unittest.mock import patch
 
+from toil.batchSystems.gridengine import GridEngineBatchSystem
+from toil.batchSystems.lsf import LSFBatchSystem
+from toil.batchSystems.slurm import SlurmBatchSystem
+from toil.batchSystems.torque import TorqueBatchSystem
 from toil.common import Config
 from toil.job import CheckpointJobDescription, JobDescription
 from toil.jobStores.fileJobStore import FileJobStore
 from toil.test import ToilTest
-from toil.worker import nextChainable
+from toil.worker import apply_leader_environment, nextChainable
 
 
 class WorkerTests(ToilTest):
@@ -165,3 +171,47 @@ class WorkerTests(ToilTest):
             chainable = nextChainable(jobDesc1, self.jobStore, self.config)
             self.assertNotEqual(chainable, None)
             self.assertEqual(chainable.jobStoreID, jobDesc2.jobStoreID)
+
+
+class ApplyLeaderEnvironmentTests(ToilTest):
+    """Test which of the leader's environment variables a worker takes."""
+
+    def test_takes_leader_value_for_other_variables(self) -> None:
+        """A variable the worker doesn't keep gets the leader's value."""
+        with patch.dict(os.environ, {"MAGIC_ENV_VAR_123": "worker"}):
+            apply_leader_environment({"MAGIC_ENV_VAR_123": "leader"})
+            self.assertEqual(os.environ["MAGIC_ENV_VAR_123"], "leader")
+
+    def test_keeps_variables_grid_batch_systems_reserve(self) -> None:
+        """Each grid batch system's variables keep the worker's value."""
+        for batch_system, name in [
+            (SlurmBatchSystem, "SLURM_JOB_ID"),
+            (TorqueBatchSystem, "PBS_JOBID"),
+            (LSFBatchSystem, "LSB_JOBID"),
+            (GridEngineBatchSystem, "JOB_ID"),
+        ]:
+            with patch.dict(os.environ, {name: "worker"}):
+                apply_leader_environment(
+                    {name: "leader"},
+                    batch_system.get_reserved_environment_variables(),
+                )
+                self.assertEqual(os.environ[name], "worker", name)
+
+    def test_does_not_add_reserved_variables(self) -> None:
+        """A reserved variable the worker lacks stays unset."""
+        with patch.dict(os.environ):
+            os.environ.pop("SLURM_JOB_ID", None)
+            apply_leader_environment({"SLURM_JOB_ID": "leader"}, {"SLURM_.*"})
+            self.assertNotIn("SLURM_JOB_ID", os.environ)
+
+    def test_merges_path(self) -> None:
+        """PATH has the leader's entries, then the worker's."""
+        with patch.dict(os.environ, {"PATH": "/worker/bin"}):
+            apply_leader_environment({"PATH": "/leader/bin"})
+            self.assertEqual(os.environ["PATH"], "/leader/bin:/worker/bin")
+
+    def test_matches_whole_variable_names(self) -> None:
+        """A pattern that matches only part of a name doesn't keep it."""
+        with patch.dict(os.environ, {"JOB_ID_FILE": "worker"}):
+            apply_leader_environment({"JOB_ID_FILE": "leader"}, {"JOB_ID"})
+            self.assertEqual(os.environ["JOB_ID_FILE"], "leader")

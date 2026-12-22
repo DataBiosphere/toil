@@ -1189,6 +1189,10 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     # implement getWaitDuration().
 
     @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        return {"SLURM_.*", "SLURMD_.*"}
+
+    @classmethod
     def add_options(cls, parser: ArgumentParser | _ArgumentGroup) -> None:
 
         parser.add_argument(

@@ -278,3 +278,7 @@ class TorqueBatchSystem(AbstractGridEngineBatchSystem):
                 f.write(command + "\n")
             os.close(fd)
             return tmp_file
+
+    @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        return {"PBS_.*"}

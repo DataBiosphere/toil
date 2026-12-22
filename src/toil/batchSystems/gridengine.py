@@ -203,5 +203,17 @@ class GridEngineBatchSystem(AbstractGridEngineBatchSystem):
     """
 
     @classmethod
+    def get_reserved_environment_variables(cls) -> set[str]:
+        return {
+            "SGE_.*",
+            "JOB_ID",
+            "JOB_NAME",
+            "NHOSTS",
+            "NQUEUES",
+            "NSLOTS",
+            "PE_HOSTFILE",
+        }
+
+    @classmethod
     def getWaitDuration(cls) -> float:
         return 1
