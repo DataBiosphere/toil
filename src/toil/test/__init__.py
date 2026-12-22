@@ -412,8 +412,18 @@ def _aws_s3_avail() -> bool:
     return True
 
 
+class _MissingAWSCredentials:
+    """Defer the AWS credentials probe until pytest evaluates a skip marker."""
+
+    @memoize
+    def __bool__(self) -> bool:
+        return not _aws_s3_avail()
+
+
+_missing_aws_credentials = _MissingAWSCredentials()
+
 pneeds_aws_s3 = pytest.mark.skipif(
-    _skip_online() or not _aws_s3_avail(),
+    _skip_online() or _missing_aws_credentials,
     reason="Install Toil with the 'aws' extra or configure AWS credentials to include this test.",
 )
 
@@ -429,7 +439,7 @@ def needs_aws_ec2(test_item: MT) -> MT:
 
 
 pneeds_aws_ec2 = pytest.mark.skipif(
-    _skip_online() or not _aws_s3_avail() or not os.getenv("TOIL_AWS_KEYNAME"),
+    _skip_online() or not os.getenv("TOIL_AWS_KEYNAME") or _missing_aws_credentials,
     reason="Set 'TOIL_AWS_KEYNAME' to an AWS-stored SSH key to run this test",
 )
 
