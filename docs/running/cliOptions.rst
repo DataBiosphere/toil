@@ -248,6 +248,11 @@ levels in toil are based on priority from the logging module:
                         If False, do not use --mem. Used as a workaround for
                         Slurm clusters that reject jobs with memory
                         allocations.
+  --slurmMemPerCpu      Request each job's total memory with --mem-per-cpu,
+                        rounding up to a whole MiB per allocated CPU. Do not
+                        combine with --memoryIsProduct, --slurmDefaultAllMem,
+                        or --slurmAllocateMem false. Slurm's per-CPU limits
+                        and policies still apply.
   --slurmTime SLURM_TIME
                         Slurm job time limit, in [DD-]HH:MM:SS format.
   --slurmPartition SLURM_PARTITION

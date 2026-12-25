@@ -7,6 +7,7 @@ from queue import Queue
 from unittest import mock
 
 import pytest
+from configargparse import ArgParser
 
 import toil.batchSystems.slurm
 from toil.batchSystems.abstractBatchSystem import (
@@ -14,7 +15,7 @@ from toil.batchSystems.abstractBatchSystem import (
     BatchJobExitReason,
     BatchSystemSupport,
 )
-from toil.common import Config
+from toil.common import Config, addOptions
 from toil.lib.misc import CalledProcessErrorStderr
 from toil.worker import WALLTIME_SIGNAL, WALLTIME_EXIT_CODE
 
@@ -716,6 +717,60 @@ class SlurmTest(ToilTest):
         )
         command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
         assert "--partition=baz" in command
+
+    def test_prepareSbatch_memory_per_cpu(self):
+        """Per-CPU requests preserve total memory and round up per allocated CPU."""
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        self.worker.boss.partitions = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
+        config = self.worker.boss.config
+        config.slurm_allocate_mem = True
+        config.slurm_mem_per_cpu = False
+        command = self.worker.prepareSbatch(3, 10 * 2**20 + 1, 5, 0, "job", None, None)
+        assert "--mem=11" in command
+        assert not any(arg.startswith("--mem-per-cpu") for arg in command)
+
+        config.slurm_mem_per_cpu = True
+        command = self.worker.prepareSbatch(3, 10 * 2**20 + 1, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=4M" in command
+        assert "--cpus-per-task=3" in command
+        assert not any(arg.startswith("--mem=") for arg in command)
+
+        command = self.worker.prepareSbatch(1, 2**20, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=1M" in command
+        command = self.worker.prepareSbatch(3, 20 * 2**20 + 2, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=7M" in command
+        command = self.worker.prepareSbatch(1.5, 3 * 2**20, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=2M" in command
+        assert "--cpus-per-task=2" in command
+        with pytest.raises(ValueError, match="positive CPU and memory"):
+            self.worker.prepareSbatch(1, 0, 5, 0, "job", None, None)
+
+    def test_per_cpu_memory_option(self):
+        """The command-line option is propagated to the batch system config."""
+        parser = ArgParser()
+        addOptions(parser, jobstore_as_flag=True)
+        config = Config()
+        assert not config.slurm_mem_per_cpu
+        config.setOptions(parser.parse_args(["--slurmMemPerCpu"]))
+        assert config.slurm_mem_per_cpu
+
+    def test_per_cpu_memory_rejects_conflicting_options(self):
+        """Fail before starting a Slurm batch system with incompatible settings."""
+        config = self.worker.boss.config
+        config.slurm_mem_per_cpu = True
+        config.slurm_allocate_mem = True
+        config.memory_is_product = False
+        config.slurm_default_all_mem = False
+        for attribute, value, message in (
+            ("slurm_allocate_mem", False, "--slurmAllocateMem"),
+            ("memory_is_product", True, "--memoryIsProduct"),
+            ("slurm_default_all_mem", True, "--slurmDefaultAllMem"),
+        ):
+            previous = getattr(config, attribute)
+            setattr(config, attribute, value)
+            with pytest.raises(ValueError, match=message):
+                toil.batchSystems.slurm.SlurmBatchSystem(config, 4, 1024, 1024)
+            setattr(config, attribute, previous)
 
     def test_prepareSbatch_time(self):
         self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
