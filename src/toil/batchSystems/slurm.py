@@ -1095,8 +1095,17 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                         f"Try specifying one of these partitions instead: {', '.join(self.boss.partitions.gpu_partitions)}."
                     )
             if mem is not None and self.boss.config.slurm_allocate_mem:  # type: ignore[attr-defined]
-                # memory passed in is in bytes, but slurm expects megabytes
-                sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
+                if self.boss.config.slurm_mem_per_cpu:  # type: ignore[attr-defined]
+                    if cpu is None or cpu <= 0 or mem <= 0:
+                        raise ValueError(
+                            "Per-CPU Slurm memory requires positive CPU and memory requests"
+                        )
+                    cores = math.ceil(cpu)
+                    mem_mib = (mem + cores * 2**20 - 1) // (cores * 2**20)
+                    sbatch_line.append(f"--mem-per-cpu={mem_mib}M")
+                else:
+                    # memory passed in is in bytes, but slurm expects megabytes
+                    sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
             if cpu is not None:
                 sbatch_line.append(f"--cpus-per-task={math.ceil(cpu)}")
             if time_limit and time_limit > 0:
@@ -1112,6 +1121,17 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     def __init__(
         self, config: Config, maxCores: float, maxMemory: float, maxDisk: int
     ) -> None:
+        if config.slurm_mem_per_cpu:  # type: ignore[attr-defined]
+            if not config.slurm_allocate_mem:  # type: ignore[attr-defined]
+                raise ValueError("--slurmMemPerCpu requires --slurmAllocateMem true")
+            if config.memory_is_product:
+                raise ValueError(
+                    "--slurmMemPerCpu cannot be combined with --memoryIsProduct"
+                )
+            if config.slurm_default_all_mem:  # type: ignore[attr-defined]
+                raise ValueError(
+                    "--slurmMemPerCpu cannot be combined with --slurmDefaultAllMem"
+                )
         super().__init__(config, maxCores, maxMemory, maxDisk)
         self.partitions = SlurmBatchSystem.PartitionSet()
         # Record when the workflow started, so we know when to stop looking for
@@ -1200,6 +1220,16 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             help="If False, do not use --mem. Used as a workaround for Slurm clusters that reject jobs "
             "with memory allocations.",
         )
+        parser.add_argument(
+            "--slurmMemPerCpu",
+            dest="slurm_mem_per_cpu",
+            action="store_true",
+            default=False,
+            help="Request each job's total memory using Slurm --mem-per-cpu instead "
+            "of --mem, rounding up to a whole MiB per allocated CPU. Cannot be "
+            "combined with --memoryIsProduct, --slurmDefaultAllMem, or "
+            "--slurmAllocateMem false.",
+        )
         # Keep these deprcated options for backward compatibility
         parser.add_argument(
             "--dont_allocate_mem",
@@ -1279,6 +1309,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     @classmethod
     def setOptions(cls, setOption: OptionSetter) -> None:
         setOption("slurm_allocate_mem")
+        setOption("slurm_mem_per_cpu")
         setOption("slurm_default_all_mem")
         setOption("slurm_time")
         setOption("slurm_partition")

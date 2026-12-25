@@ -28,6 +28,8 @@ For example, to run the sort example :ref:`sort example <sortExample>` on Slurm,
 
 By default, this does not include any time limit or particular Slurm partition. If your Slurm cluster requires time limits, you can set the ``--defaultWalltime`` in seconds, or assign wall clock time requirements to your jobs individually in your workflow.
 
+On clusters that reject per-node memory requests, use ``--slurmMemPerCpu`` to request memory with ``--mem-per-cpu`` instead of ``--mem``. Toil divides each job's total memory by its allocated CPUs, rounding up to a whole MiB per CPU; the resulting allocation may therefore be larger than requested. Slurm's per-CPU limits and site policies still apply.
+
 For jobs that have a walltime requirement, a partition will be automatically selected that can accommodate jobs of that duration. A partition will also be automatically selected for jobs that need GPUs. To use a particular partition, use the ``--slurmPartition`` argument. If you are running GPU jobs and they need to go to a different partition, use the ``--slurmGPUPartition`` argument. For example, to :ref:`run a WDL workflow from Dockstore <runWdl>` using GPUs on Slurm, with a time limit of 4 hours per job and partitions manually specified, you would run::
 
     $ toil-wdl-runner '#workflow/github.com/vgteam/vg_wdl/GiraffeDeepVariantFromGAF:gbz' \
