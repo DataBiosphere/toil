@@ -1,5 +1,6 @@
 import logging
 import os
+import random
 import shutil
 import stat
 import sys
@@ -155,6 +156,23 @@ def mkdtemp(
     )
     # Return the path created
     return result
+
+
+def get_temp_file(suffix: str = "", rootDir: str | None = None) -> str:
+    """Return a string representing a temporary file, that must be manually deleted."""
+    if rootDir is None:
+        handle, tmp_file = tempfile.mkstemp(suffix)
+        os.close(handle)
+        return tmp_file
+    else:
+        alphanumerics = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        tmp_file = os.path.join(
+            rootDir,
+            f"tmp_{''.join([random.choice(alphanumerics) for _ in range(0, 10)])}{suffix}",
+        )
+        open(tmp_file, "w").close()
+        os.chmod(tmp_file, 0o777)  # Ensure everyone has access to the file.
+        return tmp_file
 
 
 def robust_rmtree(path: str | bytes) -> None:

@@ -16,7 +16,6 @@
 import datetime
 import logging
 import os
-import random
 import re
 import shutil
 import signal
@@ -33,7 +32,6 @@ from importlib.resources import as_file, files
 from inspect import getsource
 from pathlib import Path
 from shutil import which
-from tempfile import mkstemp
 from textwrap import dedent
 from typing import Any, Literal, Optional, TypeVar, Union, cast
 from collections.abc import Callable
@@ -49,6 +47,7 @@ from toil.lib.accelerators import (
     have_working_nvidia_docker_runtime,
     have_working_nvidia_smi,
 )
+from toil.lib.io import get_temp_file as get_temp_file
 from toil.lib.io import mkdtemp
 from toil.lib.memoize import memoize
 from toil.lib.threading import ExceptionalThread, cpu_count
@@ -270,23 +269,6 @@ else:
 
     def _mark_test(name: str, test_item: MT) -> MT:
         return cast(MT, getattr(pytest_mark, name)(test_item))
-
-
-def get_temp_file(suffix: str = "", rootDir: str | None = None) -> str:
-    """Return a string representing a temporary file, that must be manually deleted."""
-    if rootDir is None:
-        handle, tmp_file = mkstemp(suffix)
-        os.close(handle)
-        return tmp_file
-    else:
-        alphanumerics = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-        tmp_file = os.path.join(
-            rootDir,
-            f"tmp_{''.join([random.choice(alphanumerics) for _ in range(0, 10)])}{suffix}",
-        )
-        open(tmp_file, "w").close()
-        os.chmod(tmp_file, 0o777)  # Ensure everyone has access to the file.
-        return tmp_file
 
 
 def needs_env_var(var_name: str, comment: str | None = None) -> Callable[[MT], MT]:
