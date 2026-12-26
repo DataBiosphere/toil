@@ -2112,9 +2112,8 @@ class KubernetesBatchSystem(BatchSystemCleanupSupport):
             dest="kubernetes_owner",
             default=None,
             env_var="TOIL_KUBERNETES_OWNER",
-            help=f"Username to mark Kubernetes jobs with. If the provided value is None, the value will "
-            f"be generated at runtime. "
-            f"(Generated default: {cls.get_default_kubernetes_owner()})",
+            help="Username to mark Kubernetes jobs with. Defaults to a name generated at "
+            "runtime from the current username.",
         )
         parser.add_argument(
             "--kubernetesServiceAccount",
@@ -2139,8 +2138,8 @@ class KubernetesBatchSystem(BatchSystemCleanupSupport):
             env_var="TOIL_KUBERNETES_PRIVILEGED",
             type=opt_strtobool,
             help="Whether to ask worker pods to run in privileged mode. This should be used to access "
-            "privileged operations, such as FUSE. On Toil-managed clusters with --enableFuse, "
-            "this is set to True. (default: %(default)s)",
+            "privileged operations, such as FUSE mounts for faster runtimes with Singularity. "
+            "On Toil-managed clusters with --allowFuse, this is set to True. (default: %(default)s)",
         )
         parser.add_argument(
             "--kubernetesPodSecurityContext",

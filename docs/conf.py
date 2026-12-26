@@ -22,6 +22,8 @@ sphinxPath = os.path.abspath(
     os.path.join(os.path.pardir, os.path.dirname("docs/vendor/sphinxcontrib/"))
 )
 sys.path.append(sphinxPath)
+# This makes toil_cli_parser, which our autoprogram directives use, available to import
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import fulltoc
 
 

@@ -1018,9 +1018,8 @@ class MesosBatchSystem(BatchSystemLocalSupport, AbstractScalableBatchSystem, Sch
             "--mesosMaster",
             dest="mesos_endpoint",
             default=None,
-            help=f"The host and port of the Mesos master separated by colon. If the provided value "
-            f"is None, the value will be generated at runtime.  "
-            f"(Generated default: {cls.get_default_mesos_endpoint})",
+            help="The host and port of the Mesos master separated by a colon. Defaults to "
+            "port 5050 on the leader's public IP address.",
         )
         parser.add_argument(
             "--mesosFrameworkId",
