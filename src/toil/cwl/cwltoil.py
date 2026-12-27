@@ -3978,6 +3978,13 @@ class CWLLoop(Job):
             source: Any = None
             if "outputSource" in li:
                 raw_sources = aslist(li["outputSource"])
+                if len(raw_sources) > 1 and not self.step.get_requirement(
+                    "MultipleInputFeatureRequirement"
+                )[0]:
+                    raise cwl_utils.errors.WorkflowException(
+                        f"Loop input {step_id_short}/{k} has multiple sources but "
+                        "MultipleInputFeatureRequirement is not declared."
+                    )
                 if (
                     len(raw_sources) == 1
                     and not li.get("linkMerge")

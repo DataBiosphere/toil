@@ -718,6 +718,67 @@ class TestCWLWorkflow:
             with get_cwltool_data("loop-ext/single-var-loop-job.yml") as job_file:
                 self._tester(cwl_file, job_file, {"o1": [2, 3, 4, 5, 8, 11, 14, 17, 20]}, tmp_path, main_args=["--enable-ext"])
 
+    @pytest.mark.cwl_small
+    def test_multi_source_loop_extension_without_requirement(
+        self, tmp_path: Path
+    ) -> None:
+        """A cwltool:Loop cannot rebind from multiple undeclared sources."""
+        from toil.cwl import cwltoil
+
+        job_file = tmp_path / "input.yml"
+        job_file.write_text("i1: 19\n", encoding="utf-8")
+        with get_cwltool_data(
+            "loop-ext/invalid-multi-source-loop-no-requirement.cwl"
+        ) as cwl_file:
+            rc = cwltoil.main(
+                [
+                    "--enable-ext",
+                    "--no-prepull",
+                    "--no-container",
+                    "--retryCount=0",
+                    f"--outdir={tmp_path / 'outputs'}",
+                    str(cwl_file),
+                    str(job_file),
+                ],
+                stdout=StringIO(),
+            )
+        assert rc == 1
+
+    @pytest.mark.cwl_small
+    @pytest.mark.parametrize("declared", [False, True])
+    def test_multi_source_loop_requires_feature(
+        self, tmp_path: Path, declared: bool
+    ) -> None:
+        """Multiple sources in a CWL 1.3 loop require the feature."""
+        from toil.cwl import cwltoil
+
+        with get_data("test/cwl/loop_multi_source.cwl") as fixture:
+            workflow = fixture.read_text(encoding="utf-8")
+        if not declared:
+            workflow = workflow.replace("  MultipleInputFeatureRequirement: {}\n", "")
+        cwl_file = tmp_path / "loop.cwl"
+        cwl_file.write_text(workflow, encoding="utf-8")
+        job_file = tmp_path / "input.yml"
+        job_file.write_text("i: 19\n", encoding="utf-8")
+        stdout = StringIO()
+        rc = cwltoil.main(
+            [
+                "--enable-dev",
+                "--no-prepull",
+                "--no-container",
+                "--retryCount=0",
+                f"--outdir={tmp_path / 'outputs'}",
+                str(cwl_file),
+                str(job_file),
+            ],
+            stdout=stdout,
+        )
+        if declared:
+            assert rc == 0
+            assert json.loads(stdout.getvalue()) == {"answer": 20}
+        else:
+            assert rc == 1
+
     @needs_cwl
     @pytest.mark.cwl
     @pytest.mark.cwl_small
