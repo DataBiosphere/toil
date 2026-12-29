@@ -1264,7 +1264,9 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             dest="slurm_pe",
             default=None,
             env_var="TOIL_SLURM_PE",
-            help="Special partition to send Slurm jobs to if they ask for more than 1 CPU.",
+            help="Special partition to send Slurm jobs to if they ask for more than 1 CPU. "
+            "Useful for Slurm clusters that do not offer a partition accepting both "
+            "single-core and multi-core jobs.",
         )
         parser.add_argument(
             "--slurmArgs",

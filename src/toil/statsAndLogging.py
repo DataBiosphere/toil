@@ -17,7 +17,7 @@ import json
 import logging
 import os
 import time
-from argparse import ArgumentParser, Namespace
+from argparse import ArgumentParser, Namespace, _ArgumentGroup
 from collections.abc import Callable
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
@@ -387,18 +387,24 @@ def install_log_color(set_logger: logging.Logger | None = None) -> None:
 
 def add_logging_options(
     parser: ArgumentParser, default_level: int | None = None
-) -> None:
+) -> _ArgumentGroup:
     """
     Add logging options to set the global log level.
 
     :param default_level: A logging level, like logging.INFO, to use as the default.
+    :returns: The argument group holding the options, so that the caller can add
+        more logging options to it.
     """
     if default_level is None:
         # Make sure we have a log level to make the default
         default_level = DEFAULT_LOGLEVEL
     default_level_name = logging.getLevelName(default_level)
 
-    group = parser.add_argument_group("Logging Options")
+    group = parser.add_argument_group(
+        "Logging Options",
+        description="Toil hides stdout and stderr by default except in case of job "
+        "failure. Log levels in Toil are based on priority from the logging module.",
+    )
 
     levels = ["Critical", "Error", "Warning", "Info", "Debug", "Trace"]
     for level in levels:
@@ -408,7 +414,8 @@ def add_logging_options(
             default=default_level_name,
             action="store_const",
             const=level,
-            help=f"Set logging level to {level}. Default: {default_level_name}.",
+            help=f"Only show log messages at {level} level and above. "
+            f"Default: {default_level_name}.",
         )
 
     levels += [l.lower() for l in levels] + [l.upper() for l in levels]
@@ -445,6 +452,7 @@ def add_logging_options(
         metavar="BOOL",
         help="Enable or disable colored logging. Default: %(default)s",
     )
+    return group
 
 
 def configure_root_logger() -> None:

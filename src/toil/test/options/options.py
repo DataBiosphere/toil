@@ -3,6 +3,7 @@ import os
 from configargparse import ArgParser
 
 from toil.common import Toil, addOptions
+from toil.statsAndLogging import add_logging_options
 from toil.test import ToilTest
 from toil.worker import main as worker_main, NO_JOB_STORE_EXIT_CODE
 
@@ -99,3 +100,27 @@ class OptionsTest(ToilTest):
         self.assertTrue(
             any("Resolved Toil run paths" in message for message in cm.output)
         )
+
+    def test_logging_options_group_is_returned(self):
+        """
+        More options can be added to the group that add_logging_options() returns.
+        """
+        parser = ArgParser()
+        group = add_logging_options(parser)
+        group.add_argument("--extraLogOption", default="unset")
+        options = parser.parse_args(["--logDebug", "--extraLogOption=set"])
+        self.assertEqual(options.extraLogOption, "set")
+        logging_help = parser.format_help().split("Logging Options:")[1]
+        self.assertIn("--extraLogOption", logging_help)
+
+    def test_all_base_options_have_help(self):
+        """
+        The command line options documentation is generated from the help text, so
+        every option needs to have some.
+        """
+        parser = ArgParser(add_help=False)
+        addOptions(parser, jobstore_as_flag=True)
+        undocumented = [
+            action.option_strings for action in parser._actions if not action.help
+        ]
+        self.assertEqual(undocumented, [])

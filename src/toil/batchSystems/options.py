@@ -21,7 +21,6 @@ from toil.batchSystems.registry import (
     get_batch_system,
     get_batch_systems,
 )
-from toil.lib.threading import cpu_count
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +119,9 @@ def add_all_batchsystem_options(parser: ArgumentParser | _ArgumentGroup) -> None
         dest="max_local_jobs",
         default=None,
         type=lambda x: int(x) or 0,
-        help=f"Specifies the maximum number of housekeeping jobs to "
-        f"run sumultaneously on the local system. Use 0 for "
-        f"unlimited. Defaults to the number of local cores ({cpu_count()}).",
+        help="Specifies the maximum number of housekeeping jobs to "
+        "run simultaneously on the local system. Use 0 for "
+        "unlimited. Defaults to the number of local cores.",
     )
     parser.add_argument(
         "--manualMemArgs",
@@ -190,8 +189,9 @@ def add_all_batchsystem_options(parser: ArgumentParser | _ArgumentGroup) -> None
         dest="memory_is_product",
         default=False,
         action="store_true",
-        help="If the batch system understands requested memory as a product of the requested memory and the number"
-        "of cores, set this flag to properly allocate memory.",
+        help="If the batch system understands requested memory as a product of the requested memory and the number "
+        "of cores, set this flag to properly allocate memory. This can be fairly common with "
+        "grid engine clusters (Ex: SGE, PBS, Torque).",
     )
 
     for name in get_batch_systems():

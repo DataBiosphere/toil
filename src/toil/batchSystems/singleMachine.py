@@ -1013,7 +1013,7 @@ class SingleMachineBatchSystem(BatchSystemSupport):
             type=float,
             default=1,
             action=make_open_interval_action(0.0),
-            help="A scaling factor to change the value of all submitted tasks's submitted cores.  "
+            help="A scaling factor to change the value of all submitted tasks' submitted cores.  "
             "Used in the single_machine batch system. Useful for running workflows on "
             "smaller machines than they were designed for, by setting a value less than 1. "
             "(default: %(default)s)",

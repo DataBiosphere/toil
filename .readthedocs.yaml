@@ -18,8 +18,11 @@ python:
    install:  
    # We list all our docs build requirements as dev dependencies, so install the dev dependencies.
    - requirements: requirements-dev.txt
-   # Install Toil itself, without any extras.
+   # Install Toil itself, with the extras for the batch systems whose command
+   # line options we document.
    - method: pip
      path: .
-     extra_requirements: []
+     extra_requirements:
+     - aws
+     - kubernetes
   

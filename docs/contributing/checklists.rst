@@ -29,7 +29,7 @@ When reviewing a PR, do the following:
     * |X| New functions without `type hints <https://docs.python.org/3/library/typing.html>`_.
     * |X| New functions or classes without informative docstrings.
     * |X| Changes to semantics not reflected in the relevant docstrings.
-    * |X| New or changed command line options for Toil workflows that are not reflected in ``docs/running/cliOptions.rst``
+    * |X| New or changed command line options for Toil workflows without ``help`` text (which generates ``docs/running/cliOptions.rst``), or that are not reflected in ``docs/{cwl,wdl}/running.rst``
     * |X| New features without tests.
 * |X| Comment on the lines of code where problems exist with a review comment. You can shift-click the line numbers in the diff to select multiple lines.
 * |X| Finish the review with an overall description of your opinion.
