@@ -255,6 +255,43 @@ levels in toil are based on priority from the logging module:
                         and policies still apply.
   --slurmTime SLURM_TIME
                         Slurm job time limit, in [DD-]HH:MM:SS format.
+  --slurmTimeBuckets SLURM_TIME_BUCKETS
+                        Comma-separated walltime buckets (e.g. 4h,24h,120h) to
+                        snap job walltimes up to; values above the largest
+                        bucket are clamped with a warning.
+  --slurmAllocateScratch SLURM_ALLOCATE_SCRATCH
+                        If True, pass each job's disk request to sbatch as
+                        --tmp=<MiB>M.
+  --slurmMaxScratch SLURM_MAX_SCRATCH
+                        Optional upper bound on --tmp scratch reserved per
+                        Slurm job (e.g. 800Gi).
+  --slurmLocalSmallJobs SLURM_LOCAL_SMALL_JOBS
+                        If True, execute eligible small non-GPU jobs locally
+                        inside the head runner using a bounded
+                        SingleMachineBatchSystem pool.
+  --slurmLocalJobMaxCores SLURM_LOCAL_JOB_MAX_CORES
+                        Maximum cores for a job to qualify for
+                        --slurmLocalSmallJobs (default: 1.0).
+  --slurmLocalJobMaxMem SLURM_LOCAL_JOB_MAX_MEM
+                        Maximum memory for a job to qualify for
+                        --slurmLocalSmallJobs (default: 4Gi).
+  --slurmLocalJobMaxDisk SLURM_LOCAL_JOB_MAX_DISK
+                        Maximum disk for a job to qualify for
+                        --slurmLocalSmallJobs (default: 20Gi).
+  --slurmLocalJobMaxWalltime SLURM_LOCAL_JOB_MAX_WALLTIME
+                        Maximum unsnapped walltime for a job to qualify for
+                        --slurmLocalSmallJobs (0 disables the walltime gate;
+                        default: 3600s).
+  --slurmLocalMaxBacklog SLURM_LOCAL_MAX_BACKLOG
+                        Maximum active+queued local jobs before overflowing new
+                        small jobs to Slurm (0 disables the backlog gate;
+                        default: 0).
+  --slurmLocalPoolCores SLURM_LOCAL_POOL_CORES
+                        Override core budget for the local small-job pool on
+                        the head runner.
+  --slurmLocalPoolMem SLURM_LOCAL_POOL_MEM
+                        Override memory budget for the local small-job pool on
+                        the head runner.
   --slurmPartition SLURM_PARTITION
                         Partition to send Slurm jobs to.
   --slurmQOS SLURM_QOS
