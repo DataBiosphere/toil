@@ -17,13 +17,15 @@ import errno
 import logging
 import math
 import os
+import re
 import shlex
 import sys
 from argparse import SUPPRESS, ArgumentParser, _ArgumentGroup
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple, TypeVar
 
+from toil import physicalMemory
 from toil.batchSystems.abstractBatchSystem import (
     EXIT_STATUS_UNAVAILABLE_VALUE,
     BatchJobExitReason,
@@ -33,11 +35,13 @@ from toil.batchSystems.abstractGridEngineBatchSystem import (
     AbstractGridEngineBatchSystem,
 )
 from toil.batchSystems.options import OptionSetter
+from toil.batchSystems.singleMachine import SingleMachineBatchSystem
 from toil.bus import get_job_kind
 from toil.common import Config
 from toil.job import JobDescription, Requirer
-from toil.lib.conversions import strtobool
+from toil.lib.conversions import human2bytes, strtobool
 from toil.lib.misc import CalledProcessErrorStderr, call_command
+from toil.lib.threading import cpu_count
 from toil.statsAndLogging import TRACE
 from toil.worker import WALLTIME_EXIT_CODE, WALLTIME_SIGNAL
 
@@ -118,6 +122,115 @@ def parse_slurm_time(slurm_time: str) -> int:
         result = result * 60 + component
 
     return days * 86400 + result
+
+
+_DURATION_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhdSMHD])\s*$")
+_DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def parse_slurm_duration(value: str, allow_zero: bool = False) -> int:
+    """
+    Parse a human-readable duration (e.g. ``4h``, ``30m``, ``120s``, ``5d``)
+    or a Slurm time string (e.g. ``4:00:00``, ``5-00:00:00``) into seconds.
+    """
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("Duration cannot be empty")
+    match = _DURATION_RE.match(stripped)
+    if match:
+        seconds = math.ceil(float(match.group(1)) * _DURATION_UNITS[match.group(2).lower()])
+    else:
+        seconds = parse_slurm_time(stripped)
+    if seconds < 0 or (seconds == 0 and not allow_zero):
+        raise ValueError(f"Duration must be {'non-negative' if allow_zero else 'positive'}, got {value!r}")
+    return seconds
+
+
+def parse_slurm_time_buckets(value: str) -> tuple[int, ...]:
+    """
+    Parse a comma-separated list of Slurm walltime buckets into sorted unique seconds.
+    """
+    buckets: set[int] = set()
+    for token in value.split(","):
+        stripped = token.strip()
+        if not stripped:
+            continue
+        buckets.add(parse_slurm_duration(stripped, allow_zero=False))
+    if not buckets:
+        raise ValueError(f"No valid walltime buckets found in {value!r}")
+    return tuple(sorted(buckets))
+
+
+def snap_slurm_time_bucket(
+    time_limit: int | None, buckets: Sequence[int] | None
+) -> int | None:
+    """
+    Snap a job walltime (in seconds) up to the smallest bucket >= time_limit.
+    If time_limit exceeds the largest bucket, warn and clamp to the largest bucket.
+    """
+    if not buckets or time_limit is None or time_limit <= 0:
+        return time_limit
+    ordered = sorted(buckets)
+    for bucket in ordered:
+        if time_limit <= bucket:
+            return bucket
+    logger.warning(
+        "Clamping job walltime %s seconds down to largest Slurm time bucket %s seconds",
+        time_limit,
+        ordered[-1],
+    )
+    return ordered[-1]
+
+
+def _parse_positive_int_prefix(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    match = re.match(r"^\s*(\d+)", raw)
+    if not match:
+        return None
+    val = int(match.group(1))
+    return val if val > 0 else None
+
+
+def _detect_slurm_local_pool(
+    config: Config, maxCores: float, maxMemory: float
+) -> tuple[float, int]:
+    """
+    Determine (cores, memory_bytes) for SlurmBatchSystem's local small-job pool.
+
+    Prefers explicit config overrides, then Slurm allocation env vars
+    (SLURM_CPUS_PER_TASK, SLURM_MEM_PER_NODE, SLURM_MEM_PER_CPU) so cgroup
+    head-runner allocations are respected instead of reading full host RAM.
+    """
+    env_cpus = _parse_positive_int_prefix(os.environ.get("SLURM_CPUS_PER_TASK"))
+    total_cpus = float(env_cpus if env_cpus is not None else cpu_count())
+
+    pool_cores_cfg = getattr(config, "slurm_local_pool_cores", None)
+    if pool_cores_cfg is not None:
+        pool_cores = float(pool_cores_cfg)
+    elif total_cpus > 2:
+        pool_cores = max(1.0, total_cpus - 2.0)
+    else:
+        pool_cores = max(1.0, total_cpus)
+    pool_cores = min(pool_cores, float(maxCores))
+
+    pool_mem_cfg = getattr(config, "slurm_local_pool_mem", None)
+    if pool_mem_cfg is not None:
+        pool_mem = int(pool_mem_cfg)
+    else:
+        mem_per_node_mb = _parse_positive_int_prefix(os.environ.get("SLURM_MEM_PER_NODE"))
+        mem_per_cpu_mb = _parse_positive_int_prefix(os.environ.get("SLURM_MEM_PER_CPU"))
+        if mem_per_node_mb is not None:
+            alloc_bytes = mem_per_node_mb * 2**20
+        elif mem_per_cpu_mb is not None:
+            alloc_bytes = int(mem_per_cpu_mb * total_cpus * 2**20)
+        else:
+            alloc_bytes = int(physicalMemory())
+        reserve = min(12 * 2**30, int(alloc_bytes * 0.25))
+        pool_mem = max(min(alloc_bytes, 2 * 2**30), alloc_bytes - reserve)
+    if math.isfinite(maxMemory):
+        pool_mem = min(pool_mem, int(maxMemory))
+    return pool_cores, max(1, int(pool_mem))
 
 
 # For parsing user-provided option overrides (or self-generated
@@ -364,7 +477,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             # Make sure to use exec so we can get Slurm's signals in the Toil
             # worker instead of having an intervening Bash
             return self.prepareSbatch(
-                cpu, memory, walltime, jobID, jobName, job_environment, gpus
+                cpu, memory, walltime, jobID, jobName, job_environment, gpus, disk=disk
             ) + [f"--wrap=exec {command}"]
 
         def submitJob(self, subLine: list[str]) -> int:
@@ -382,11 +495,16 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                 # Might as well hide DBUS also.
                 # This doesn't get us a trustworthy XDG session in Slurm, but
                 # it does let us see the one Slurm tries to give us.
+                # Also strip node-local temp vars so the leader's TMPDIR stays
+                # active for local jobs without leaking to remote worker nodes.
                 no_session_environment = os.environ.copy()
+                explicit_env = getattr(self.boss, "environment", None) or {}
                 session_names = [
                     n
                     for n in no_session_environment.keys()
-                    if n.startswith("XDG_") or n.startswith("DBUS_")
+                    if n.startswith("XDG_")
+                    or n.startswith("DBUS_")
+                    or (n in ("TMPDIR", "TMP", "TEMP") and n not in explicit_env)
                 ]
                 for name in session_names:
                     del no_session_environment[name]
@@ -909,6 +1027,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             jobName: str,
             job_environment: dict[str, str] | None,
             gpus: int | None,
+            disk: int | None = None,
         ) -> list[str]:
             """
             Returns the sbatch command line to run to queue the job.
@@ -949,6 +1068,7 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             is_time_option = option_detector("time", "t")
             is_partition_option = option_detector("partition", "p")
             is_qos_option = option_detector("qos")
+            is_tmp_option = option_detector("tmp")
 
             # We will fill these in with stuff parsed from TOIL_SLURM_ARGS, or
             # with our own determinations if they aren't there.
@@ -957,6 +1077,8 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             export_all = True
             export_list = [] # Some items here may be multiple comma-separated values
             time_limit: int | None = self.boss.config.slurm_time or walltime # type: ignore[attr-defined]
+            has_time_option = False
+            has_tmp_option = False
             partition: str | None = None
             qos: str | None = None
 
@@ -991,6 +1113,12 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                         # Capture the time limit in seconds so we can use it for picking a partition
                         time_string, i = parse_slurm_option_value(args, i)
                         time_limit = parse_slurm_time(time_string)
+                        has_time_option = True
+                    elif is_tmp_option(arg):
+                        # Preserve explicit --tmp override and suppress auto-generated --tmp
+                        tmp_val, i = parse_slurm_option_value(args, i)
+                        has_tmp_option = True
+                        sbatch_line.append(f"--tmp={tmp_val}")
                     elif is_partition_option(arg):
                         # Capture the partition so we can run checks on it and know not to assign one
                         partition, i = parse_slurm_option_value(args, i)
@@ -1056,6 +1184,18 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                     )
                 partition = gpu_partition.partition_name
 
+            time_buckets: Sequence[int] | None = getattr(
+                self.boss.config, "slurm_time_buckets", None
+            )
+            if (
+                time_buckets
+                and not self.boss.config.slurm_time  # type: ignore[attr-defined]
+                and not has_time_option
+                and time_limit
+                and time_limit > 0
+            ):
+                time_limit = snap_slurm_time_bucket(time_limit, time_buckets)
+
             if partition is None:
                 # Pick a partition based on time limit
                 partition = self.boss.partitions.get_partition(time_limit)
@@ -1095,10 +1235,29 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
                         f"Try specifying one of these partitions instead: {', '.join(self.boss.partitions.gpu_partitions)}."
                     )
             if mem is not None and self.boss.config.slurm_allocate_mem:  # type: ignore[attr-defined]
-                # memory passed in is in bytes, but slurm expects megabytes
-                sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
+                if self.boss.config.slurm_mem_per_cpu:  # type: ignore[attr-defined]
+                    if cpu is None or cpu <= 0 or mem <= 0:
+                        raise ValueError(
+                            "Per-CPU Slurm memory requires positive CPU and memory requests"
+                        )
+                    cores = math.ceil(cpu)
+                    mem_mib = (mem + cores * 2**20 - 1) // (cores * 2**20)
+                    sbatch_line.append(f"--mem-per-cpu={mem_mib}M")
+                else:
+                    # memory passed in is in bytes, but slurm expects megabytes
+                    sbatch_line.append(f"--mem={math.ceil(mem / 2 ** 20)}")
             if cpu is not None:
                 sbatch_line.append(f"--cpus-per-task={math.ceil(cpu)}")
+            if (
+                not has_tmp_option
+                and getattr(self.boss.config, "slurm_allocate_scratch", False)
+                and disk is not None
+                and disk > 0
+            ):
+                max_scratch = getattr(self.boss.config, "slurm_max_scratch", None)
+                req_disk = min(disk, max_scratch) if max_scratch else disk
+                disk_mib = math.ceil(req_disk / 2**20)
+                sbatch_line.append(f"--tmp={disk_mib}M")
             if time_limit and time_limit > 0:
                 # Put all the seconds in the seconds slot
                 sbatch_line.append(f"--time=0:{time_limit}")
@@ -1112,26 +1271,139 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     def __init__(
         self, config: Config, maxCores: float, maxMemory: float, maxDisk: int
     ) -> None:
+        if config.slurm_mem_per_cpu:  # type: ignore[attr-defined]
+            if not config.slurm_allocate_mem:  # type: ignore[attr-defined]
+                raise ValueError("--slurmMemPerCpu requires --slurmAllocateMem true")
+            if config.memory_is_product:
+                raise ValueError(
+                    "--slurmMemPerCpu cannot be combined with --memoryIsProduct"
+                )
+            if config.slurm_default_all_mem:  # type: ignore[attr-defined]
+                raise ValueError(
+                    "--slurmMemPerCpu cannot be combined with --slurmDefaultAllMem"
+                )
+        for attr, flag in (
+            ("slurm_local_pool_cores", "--slurmLocalPoolCores"),
+            ("slurm_local_pool_mem", "--slurmLocalPoolMem"),
+            ("slurm_local_job_max_cores", "--slurmLocalJobMaxCores"),
+            ("slurm_local_job_max_mem", "--slurmLocalJobMaxMem"),
+            ("slurm_local_job_max_disk", "--slurmLocalJobMaxDisk"),
+            ("slurm_max_scratch", "--slurmMaxScratch"),
+        ):
+            val = getattr(config, attr, None)
+            if val is not None and val <= 0:
+                raise ValueError(f"{flag} must be positive, got {val}")
         super().__init__(config, maxCores, maxMemory, maxDisk)
+        if (
+            getattr(config, "slurm_local_small_jobs", False)
+            or getattr(config, "slurm_local_pool_cores", None) is not None
+            or getattr(config, "slurm_local_pool_mem", None) is not None
+        ):
+            pool_cores, pool_mem = _detect_slurm_local_pool(config, maxCores, maxMemory)
+            local_max_jobs = (
+                config.max_local_jobs
+                if config.max_local_jobs is not None
+                else max(1, int(pool_cores))
+            )
+            self.localBatch.shutdown()
+            self.localBatch = SingleMachineBatchSystem(
+                config, pool_cores, pool_mem, maxDisk, max_jobs=local_max_jobs
+            )
         self.partitions = SlurmBatchSystem.PartitionSet()
         # Record when the workflow started, so we know when to stop looking for
         # jobs we ran.
         self.start_time = datetime.now().astimezone(None)
 
+    def _slurm_args_has_time_override(self) -> bool:
+        native_config: str | None = getattr(self.config, "slurm_args", None)
+        if not native_config:
+            return False
+        is_time_option = option_detector("time", "t")
+        two_arg_opts = any_option_detector(
+            [("partition", "p"), "qos", "export", "tmp", ("account", "A")]
+        )
+        args = shlex.split(native_config)
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if is_time_option(arg):
+                return True
+            if two_arg_opts(arg) and "=" not in arg and i + 1 < len(args):
+                i += 1
+            i += 1
+        return False
+
+    def _should_run_small_job_locally(self, jobDesc: JobDescription) -> bool:
+        if not getattr(self.config, "slurm_local_small_jobs", False):
+            return False
+        if jobDesc.accelerators:
+            return False
+        max_job_cores = getattr(self.config, "slurm_local_job_max_cores", 1.0)
+        max_job_mem = getattr(self.config, "slurm_local_job_max_mem", 4 * 2**30)
+        max_job_disk = getattr(self.config, "slurm_local_job_max_disk", 20 * 2**30)
+        max_job_wt = getattr(self.config, "slurm_local_job_max_walltime", 3600)
+        max_backlog = getattr(self.config, "slurm_local_max_backlog", 0) or 0
+
+        scaled_cores = max(
+            math.ceil((jobDesc.cores * self.localBatch.scale) / self.localBatch.minCores)
+            * self.localBatch.minCores,
+            self.localBatch.minCores,
+        )
+        if jobDesc.cores > max_job_cores or scaled_cores > self.localBatch.maxCores:
+            return False
+        if jobDesc.memory > min(max_job_mem, int(self.localBatch.maxMemory)):
+            return False
+        if jobDesc.disk > min(max_job_disk, int(self.localBatch.maxDisk)):
+            return False
+        if max_job_wt and max_job_wt > 0 and jobDesc.walltime and jobDesc.walltime > max_job_wt:
+            return False
+        if max_backlog > 0 and len(self.localBatch.jobs) >= max_backlog:
+            return False
+        return True
+
+    def handleLocalJob(
+        self,
+        command: str,
+        jobDesc: JobDescription,
+        job_environment: dict[str, str] | None = None,
+    ) -> int | None:
+        if self.config.run_local_jobs_on_workers:
+            return None
+        if jobDesc.local or self._should_run_small_job_locally(jobDesc):
+            local_id: int = self.localBatch.issueBatchJob(
+                command, jobDesc, job_environment=job_environment
+            )
+            return local_id
+        return None
+
     # Override issuing jobs so we can check if we need to use Slurm's magic
-    # whole-node-memory feature.
+    # whole-node-memory feature, route small jobs locally, and snap walltime buckets.
     def issueBatchJob(
         self,
         command: str,
         job_desc: JobDescription,
         job_environment: dict[str, str] | None = None,
     ) -> int:
-        # Avoid submitting internal jobs to the batch queue, handle locally
-        local_id = self.handleLocalJob(command, job_desc)
+        # Avoid submitting internal or eligible small jobs to the batch queue.
+        # Keep this before walltime bucket snapping so eligibility uses unsnapped walltime.
+        local_id = self.handleLocalJob(command, job_desc, job_environment=job_environment)
         if local_id is not None:
             return local_id
         else:
             self.check_resource_request(job_desc)
+            time_buckets: Sequence[int] | None = getattr(
+                self.config, "slurm_time_buckets", None
+            )
+            if (
+                time_buckets
+                and not getattr(self.config, "slurm_time", None)
+                and not self._slurm_args_has_time_override()
+                and job_desc.walltime
+                and job_desc.walltime > 0
+            ):
+                snapped = snap_slurm_time_bucket(int(job_desc.walltime), time_buckets)
+                if snapped is not None:
+                    job_desc.walltime = snapped
             gpus = self.count_needed_gpus(job_desc)
             job_id = self.getNextJobID()
             self.currentJobs.add(job_id)
@@ -1200,6 +1472,16 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             help="If False, do not use --mem. Used as a workaround for Slurm clusters that reject jobs "
             "with memory allocations.",
         )
+        parser.add_argument(
+            "--slurmMemPerCpu",
+            dest="slurm_mem_per_cpu",
+            action="store_true",
+            default=False,
+            help="Request each job's total memory using Slurm --mem-per-cpu instead "
+            "of --mem, rounding up to a whole MiB per allocated CPU. Cannot be "
+            "combined with --memoryIsProduct, --slurmDefaultAllMem, or "
+            "--slurmAllocateMem false.",
+        )
         # Keep these deprcated options for backward compatibility
         parser.add_argument(
             "--dont_allocate_mem",
@@ -1230,6 +1512,98 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
             default=None,
             env_var="TOIL_SLURM_TIME",
             help="Slurm job time limit, in [DD-]HH:MM:SS format.",
+        )
+        parser.add_argument(
+            "--slurmTimeBuckets",
+            dest="slurm_time_buckets",
+            type=parse_slurm_time_buckets,
+            default=None,
+            env_var="TOIL_SLURM_TIME_BUCKETS",
+            help="Comma-separated walltime buckets (e.g. 4h,24h,120h) to snap job walltimes up to; "
+            "values above the largest bucket are clamped with a warning.",
+        )
+        parser.add_argument(
+            "--slurmAllocateScratch",
+            dest="slurm_allocate_scratch",
+            type=strtobool,
+            default=False,
+            env_var="TOIL_SLURM_ALLOCATE_SCRATCH",
+            help="If True, pass each job's disk request to sbatch as --tmp=<MiB>M.",
+        )
+        parser.add_argument(
+            "--slurmMaxScratch",
+            dest="slurm_max_scratch",
+            type=human2bytes,
+            default=None,
+            env_var="TOIL_SLURM_MAX_SCRATCH",
+            help="Optional upper bound on --tmp scratch reserved per Slurm job (e.g. 800Gi).",
+        )
+        parser.add_argument(
+            "--slurmLocalSmallJobs",
+            dest="slurm_local_small_jobs",
+            type=strtobool,
+            default=False,
+            env_var="TOIL_SLURM_LOCAL_SMALL_JOBS",
+            help="If True, execute eligible small non-GPU jobs locally inside the head runner "
+            "using a bounded SingleMachineBatchSystem pool.",
+        )
+        parser.add_argument(
+            "--slurmLocalJobMaxCores",
+            dest="slurm_local_job_max_cores",
+            type=float,
+            default=1.0,
+            env_var="TOIL_SLURM_LOCAL_JOB_MAX_CORES",
+            help="Maximum cores for a job to qualify for --slurmLocalSmallJobs (default: 1.0).",
+        )
+        parser.add_argument(
+            "--slurmLocalJobMaxMem",
+            dest="slurm_local_job_max_mem",
+            type=human2bytes,
+            default=4 * 2**30,
+            env_var="TOIL_SLURM_LOCAL_JOB_MAX_MEM",
+            help="Maximum memory for a job to qualify for --slurmLocalSmallJobs (default: 4Gi).",
+        )
+        parser.add_argument(
+            "--slurmLocalJobMaxDisk",
+            dest="slurm_local_job_max_disk",
+            type=human2bytes,
+            default=20 * 2**30,
+            env_var="TOIL_SLURM_LOCAL_JOB_MAX_DISK",
+            help="Maximum disk for a job to qualify for --slurmLocalSmallJobs (default: 20Gi).",
+        )
+        parser.add_argument(
+            "--slurmLocalJobMaxWalltime",
+            dest="slurm_local_job_max_walltime",
+            type=lambda s: parse_slurm_duration(s, allow_zero=True),
+            default=3600,
+            env_var="TOIL_SLURM_LOCAL_JOB_MAX_WALLTIME",
+            help="Maximum unsnapped walltime for a job to qualify for --slurmLocalSmallJobs "
+            "(0 disables the walltime gate; default: 3600s).",
+        )
+        parser.add_argument(
+            "--slurmLocalMaxBacklog",
+            dest="slurm_local_max_backlog",
+            type=int,
+            default=0,
+            env_var="TOIL_SLURM_LOCAL_MAX_BACKLOG",
+            help="Maximum active+queued local jobs before overflowing new small jobs to Slurm "
+            "(0 disables the backlog gate; default: 0).",
+        )
+        parser.add_argument(
+            "--slurmLocalPoolCores",
+            dest="slurm_local_pool_cores",
+            type=float,
+            default=None,
+            env_var="TOIL_SLURM_LOCAL_POOL_CORES",
+            help="Override core budget for the local small-job pool on the head runner.",
+        )
+        parser.add_argument(
+            "--slurmLocalPoolMem",
+            dest="slurm_local_pool_mem",
+            type=human2bytes,
+            default=None,
+            env_var="TOIL_SLURM_LOCAL_POOL_MEM",
+            help="Override memory budget for the local small-job pool on the head runner.",
         )
         parser.add_argument(
             "--slurmPartition",
@@ -1279,8 +1653,20 @@ class SlurmBatchSystem(AbstractGridEngineBatchSystem):
     @classmethod
     def setOptions(cls, setOption: OptionSetter) -> None:
         setOption("slurm_allocate_mem")
+        setOption("slurm_mem_per_cpu")
         setOption("slurm_default_all_mem")
         setOption("slurm_time")
+        setOption("slurm_time_buckets")
+        setOption("slurm_allocate_scratch")
+        setOption("slurm_max_scratch")
+        setOption("slurm_local_small_jobs")
+        setOption("slurm_local_job_max_cores")
+        setOption("slurm_local_job_max_mem")
+        setOption("slurm_local_job_max_disk")
+        setOption("slurm_local_job_max_walltime")
+        setOption("slurm_local_max_backlog")
+        setOption("slurm_local_pool_cores")
+        setOption("slurm_local_pool_mem")
         setOption("slurm_partition")
         setOption("slurm_qos")
         setOption("slurm_gpu_partition")

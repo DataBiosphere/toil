@@ -1,5 +1,6 @@
 import errno
 import logging
+import os
 import sys
 import textwrap
 from datetime import datetime, timedelta
@@ -7,6 +8,7 @@ from queue import Queue
 from unittest import mock
 
 import pytest
+from configargparse import ArgParser
 
 import toil.batchSystems.slurm
 from toil.batchSystems.abstractBatchSystem import (
@@ -14,7 +16,8 @@ from toil.batchSystems.abstractBatchSystem import (
     BatchJobExitReason,
     BatchSystemSupport,
 )
-from toil.common import Config
+from toil.common import Config, addOptions
+from toil.job import JobDescription
 from toil.lib.misc import CalledProcessErrorStderr
 from toil.worker import WALLTIME_SIGNAL, WALLTIME_EXIT_CODE
 
@@ -717,6 +720,60 @@ class SlurmTest(ToilTest):
         command = self.worker.prepareSbatch(1, 100, 5, 0, "job5", None, None)
         assert "--partition=baz" in command
 
+    def test_prepareSbatch_memory_per_cpu(self):
+        """Per-CPU requests preserve total memory and round up per allocated CPU."""
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        self.worker.boss.partitions = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
+        config = self.worker.boss.config
+        config.slurm_allocate_mem = True
+        config.slurm_mem_per_cpu = False
+        command = self.worker.prepareSbatch(3, 10 * 2**20 + 1, 5, 0, "job", None, None)
+        assert "--mem=11" in command
+        assert not any(arg.startswith("--mem-per-cpu") for arg in command)
+
+        config.slurm_mem_per_cpu = True
+        command = self.worker.prepareSbatch(3, 10 * 2**20 + 1, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=4M" in command
+        assert "--cpus-per-task=3" in command
+        assert not any(arg.startswith("--mem=") for arg in command)
+
+        command = self.worker.prepareSbatch(1, 2**20, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=1M" in command
+        command = self.worker.prepareSbatch(3, 20 * 2**20 + 2, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=7M" in command
+        command = self.worker.prepareSbatch(1.5, 3 * 2**20, 5, 0, "job", None, None)
+        assert "--mem-per-cpu=2M" in command
+        assert "--cpus-per-task=2" in command
+        with pytest.raises(ValueError, match="positive CPU and memory"):
+            self.worker.prepareSbatch(1, 0, 5, 0, "job", None, None)
+
+    def test_per_cpu_memory_option(self):
+        """The command-line option is propagated to the batch system config."""
+        parser = ArgParser()
+        addOptions(parser, jobstore_as_flag=True)
+        config = Config()
+        assert not config.slurm_mem_per_cpu
+        config.setOptions(parser.parse_args(["--slurmMemPerCpu"]))
+        assert config.slurm_mem_per_cpu
+
+    def test_per_cpu_memory_rejects_conflicting_options(self):
+        """Fail before starting a Slurm batch system with incompatible settings."""
+        config = self.worker.boss.config
+        config.slurm_mem_per_cpu = True
+        config.slurm_allocate_mem = True
+        config.memory_is_product = False
+        config.slurm_default_all_mem = False
+        for attribute, value, message in (
+            ("slurm_allocate_mem", False, "--slurmAllocateMem"),
+            ("memory_is_product", True, "--memoryIsProduct"),
+            ("slurm_default_all_mem", True, "--slurmDefaultAllMem"),
+        ):
+            previous = getattr(config, attribute)
+            setattr(config, attribute, value)
+            with pytest.raises(ValueError, match=message):
+                toil.batchSystems.slurm.SlurmBatchSystem(config, 4, 1024, 1024)
+            setattr(config, attribute, previous)
+
     def test_prepareSbatch_time(self):
         self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
         ps = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
@@ -922,3 +979,188 @@ class SlurmTest(ToilTest):
 
         result = toil.batchSystems.slurm.parse_slurm_time("365-00:00:00")
         self.assertEqual(result, 365 * 86400)
+
+    def test_slurm_time_buckets_and_double_time(self):
+        """Time buckets parse, snap upward, clamp at max, and step cleanly with --doubleTime."""
+        buckets = toil.batchSystems.slurm.parse_slurm_time_buckets("120h,4h,24h,4h")
+        self.assertEqual(buckets, (14400, 86400, 432000))
+        self.assertEqual(toil.batchSystems.slurm.snap_slurm_time_bucket(1800, buckets), 14400)
+        self.assertEqual(toil.batchSystems.slurm.snap_slurm_time_bucket(14400, buckets), 14400)
+        self.assertEqual(toil.batchSystems.slurm.snap_slurm_time_bucket(14401, buckets), 86400)
+        self.assertEqual(toil.batchSystems.slurm.snap_slurm_time_bucket(90000, buckets), 432000)
+        with mock.patch("toil.batchSystems.slurm.logger.warning") as mock_warn:
+            self.assertEqual(toil.batchSystems.slurm.snap_slurm_time_bucket(864000, buckets), 432000)
+            mock_warn.assert_called_once()
+
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        parser = ArgParser()
+        addOptions(parser, jobstore_as_flag=True)
+        config = Config()
+        config.setOptions(parser.parse_args(["--slurmTimeBuckets", "4h,24h,120h", "--doubleTime", "true"]))
+        config.workflowID = "test-bucket-wf"
+        config.cleanWorkDir = "always"
+        bs = toil.batchSystems.slurm.SlurmBatchSystem(config, 128, 500 * 2**30, 500 * 2**30)
+        try:
+            job = JobDescription(
+                requirements={"cores": 2, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 1800},
+                jobName="bucketJob",
+            )
+            job.assignConfig(config)
+            expected = [14400, 86400, 432000, 432000]
+            for exp_wt in expected:
+                bs.issueBatchJob("echo hi", job)
+                queued = bs.newJobsQueue.get(timeout=1)
+                self.assertEqual(queued[4], exp_wt)
+                self.assertEqual(job.walltime, exp_wt)
+                job.setupJobAfterFailure(exit_reason=BatchJobExitReason.TIMELIMIT)
+
+            # Explicit -t/--time in slurm_args or --slurmTime bypasses bucket snapping.
+            config.slurm_args = "-t 00:45:00"
+            job_override = JobDescription(
+                requirements={"cores": 2, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 1800},
+                jobName="overrideJob",
+            )
+            job_override.assignConfig(config)
+            bs.issueBatchJob("echo hi", job_override)
+            queued_override = bs.newJobsQueue.get(timeout=1)
+            self.assertEqual(queued_override[4], 1800)
+            self.assertEqual(job_override.walltime, 1800)
+            self.worker.boss.config = config
+            self.worker.boss.partitions = bs.partitions
+            cmd = self.worker.prepareSbatch(2, 4 * 2**30, 1800, 1, "overrideJob", None, None)
+            self.assertIn("--time=0:2700", cmd)
+            config.slurm_args = ""
+            config.slurm_time = 900
+            cmd2 = self.worker.prepareSbatch(2, 4 * 2**30, 1800, 2, "overrideJob2", None, None)
+            self.assertIn("--time=0:900", cmd2)
+        finally:
+            bs.shutdown()
+
+    def test_prepareSbatch_scratch_tmp(self):
+        """--slurmAllocateScratch emits --tmp=<MiB>M, honors --slurmMaxScratch and explicit --tmp."""
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        self.worker.boss.partitions = toil.batchSystems.slurm.SlurmBatchSystem.PartitionSet()
+        config = self.worker.boss.config
+        config.slurm_allocate_scratch = False
+        cmd = self.worker.prepareSbatch(2, 4 * 2**30, 600, 1, "job", None, None, disk=10 * 2**20 + 1)
+        self.assertFalse(any(a.startswith("--tmp=") for a in cmd))
+
+        config.slurm_allocate_scratch = True
+        config.slurm_max_scratch = None
+        cmd = self.worker.prepareSbatch(2, 4 * 2**30, 600, 1, "job", None, None, disk=10 * 2**20 + 1)
+        self.assertIn("--tmp=11M", cmd)
+
+        config.slurm_max_scratch = 8 * 2**20
+        cmd = self.worker.prepareSbatch(2, 4 * 2**30, 600, 1, "job", None, None, disk=100 * 2**20)
+        self.assertIn("--tmp=8M", cmd)
+
+        config.slurm_args = "--tmp 2048"
+        cmd = self.worker.prepareSbatch(2, 4 * 2**30, 600, 1, "job", None, None, disk=100 * 2**20)
+        self.assertIn("--tmp=2048", cmd)
+        self.assertEqual(sum(1 for a in cmd if a.startswith("--tmp=")), 1)
+
+    def test_submitJob_strips_tmpdir_without_mutating_parent(self):
+        """submitJob strips TMPDIR/TMP/TEMP/XDG_*/DBUS_* unless explicitly in boss.environment."""
+        captured: dict[str, dict[str, str]] = {}
+
+        def fake_call(args, env=None, **_):
+            captured["env"] = dict(env or {})
+            return "Submitted batch job 12345\n"
+
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", fake_call)
+        self.monkeypatch.setenv("TMPDIR", "/scratch/tmp.99999.user")
+        self.monkeypatch.setenv("TMP", "/scratch/tmp.99999.user")
+        self.monkeypatch.setenv("TEMP", "/scratch/tmp.99999.user")
+        self.monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+        self.monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/dbus")
+
+        self.worker.boss.environment = {}
+        self.assertEqual(self.worker.submitJob(["sbatch", "--wrap=true"]), 12345)
+        for key in ("TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
+            self.assertNotIn(key, captured["env"])
+        self.assertEqual(os.environ["TMPDIR"], "/scratch/tmp.99999.user")
+
+        self.worker.boss.environment = {"TMPDIR": "/shared/explicit"}
+        self.worker.submitJob(["sbatch", "--wrap=true"])
+        self.assertIn("TMPDIR", captured["env"])
+
+    def test_slurm_local_small_jobs_pool_and_routing(self):
+        """Eligible small jobs run on a cgroup-bounded local pool; others go to Slurm."""
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "call_command", call_sinfo)
+        self.monkeypatch.setenv("SLURM_CPUS_PER_TASK", "16")
+        self.monkeypatch.setenv("SLURM_MEM_PER_CPU", "4000")
+        self.monkeypatch.delenv("SLURM_MEM_PER_NODE", raising=False)
+        self.monkeypatch.setattr(toil.batchSystems.slurm, "physicalMemory", lambda: 243 * 2**30)
+        self.monkeypatch.setattr(
+            toil.batchSystems.slurm.SingleMachineBatchSystem, "numCores", 128
+        )
+        self.monkeypatch.setattr(
+            toil.batchSystems.slurm.SingleMachineBatchSystem, "physicalMemory", 243 * 2**30
+        )
+
+        parser = ArgParser()
+        addOptions(parser, jobstore_as_flag=True)
+        config = Config()
+        config.setOptions(
+            parser.parse_args([
+                "--slurmLocalSmallJobs", "true",
+                "--slurmTimeBuckets", "4h,24h,120h",
+                "--slurmLocalMaxBacklog", "2",
+            ])
+        )
+        config.workflowID = "test-local-pool"
+        config.cleanWorkDir = "always"
+        bs = toil.batchSystems.slurm.SlurmBatchSystem(config, 128, 500 * 2**30, 500 * 2**30)
+        try:
+            self.assertEqual(bs.localBatch.maxCores, 14.0)
+            self.assertEqual(bs.localBatch.maxMemory, 16 * 4000 * 2**20 - 12 * 2**30)
+            self.assertEqual(bs.localBatch.max_jobs, 14)
+
+            with mock.patch.object(bs.localBatch, "issueBatchJob", return_value=77) as mock_local:
+                eligible = JobDescription(
+                    requirements={"cores": 1, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 1800},
+                    jobName="smallOk",
+                )
+                eligible.assignConfig(config)
+                self.assertEqual(bs.issueBatchJob("echo ok", eligible), 77)
+                mock_local.assert_called_once()
+                self.assertFalse(eligible.local)
+
+                # Reject large disk, long unsnapped walltime, multi-core, and GPU jobs.
+                for name, reqs in (
+                    ("bigDisk", {"cores": 1, "memory": 4 * 2**30, "disk": 188 * 2**30, "walltime": 1800}),
+                    ("longWt", {"cores": 1, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 10800}),
+                    ("multiCore", {"cores": 2, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 1800}),
+                    (
+                        "gpuJob",
+                        {
+                            "cores": 1,
+                            "memory": 4 * 2**30,
+                            "disk": 10 * 2**30,
+                            "walltime": 1800,
+                            "accelerators": [{"kind": "gpu", "count": 1, "api": "cuda"}],
+                        },
+                    ),
+                ):
+                    j = JobDescription(requirements=reqs, jobName=name)
+                    j.assignConfig(config)
+                    bs.issueBatchJob("echo slurm", j)
+                    queued = bs.newJobsQueue.get(timeout=1)
+                    self.assertEqual(queued[4], 14400)
+                self.assertEqual(mock_local.call_count, 1)
+
+                # Backlog cap overflows new small jobs to Slurm.
+                bs.localBatch.jobs[1] = "busy1"
+                bs.localBatch.jobs[2] = "busy2"
+                overflow = JobDescription(
+                    requirements={"cores": 1, "memory": 4 * 2**30, "disk": 10 * 2**30, "walltime": 1800},
+                    jobName="overflowJob",
+                )
+                overflow.assignConfig(config)
+                bs.issueBatchJob("echo overflow", overflow)
+                queued_ov = bs.newJobsQueue.get(timeout=1)
+                self.assertEqual(queued_ov[4], 14400)
+                self.assertEqual(mock_local.call_count, 1)
+                bs.localBatch.jobs.clear()
+        finally:
+            bs.shutdown()
