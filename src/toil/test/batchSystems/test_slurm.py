@@ -1025,11 +1025,13 @@ class SlurmTest(ToilTest):
             queued_override = bs.newJobsQueue.get(timeout=1)
             self.assertEqual(queued_override[4], 1800)
             self.assertEqual(job_override.walltime, 1800)
-            cmd = bs.worker.prepareSbatch(2, 4 * 2**30, 1800, 1, "overrideJob", None, None)
+            self.worker.boss.config = config
+            self.worker.boss.partitions = bs.partitions
+            cmd = self.worker.prepareSbatch(2, 4 * 2**30, 1800, 1, "overrideJob", None, None)
             self.assertIn("--time=0:2700", cmd)
             config.slurm_args = ""
             config.slurm_time = 900
-            cmd2 = bs.worker.prepareSbatch(2, 4 * 2**30, 1800, 2, "overrideJob2", None, None)
+            cmd2 = self.worker.prepareSbatch(2, 4 * 2**30, 1800, 2, "overrideJob2", None, None)
             self.assertIn("--time=0:900", cmd2)
         finally:
             bs.shutdown()
